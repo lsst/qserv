@@ -29,9 +29,7 @@
 #include "http/Exceptions.h"
 #include "http/RequestQuery.h"
 #include "replica/contr/Controller.h"
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
 #include "replica/requests/http/HttpMessenger.h"
-#endif
 #include "replica/services/DatabaseServices.h"
 #include "replica/services/ServiceProvider.h"
 
@@ -158,11 +156,7 @@ json HttpControllersModule::_eventLogDict() {
 json HttpControllersModule::_stats() {
     debug(__func__);
     checkApiVersion(__func__, 64);
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
     return json::object({{"stats", controller()->httpMessenger()->statsToJson()}});
-#else
-    return json::object({{"stats", json::object()}});
-#endif
 }
 
 ControllerInfo HttpControllersModule::_getControllerFromParamOrThrow404(string const& func) {
