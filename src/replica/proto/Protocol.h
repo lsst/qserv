@@ -101,7 +101,8 @@ enum class SqlRequestType : unsigned int {
     ALTER_TABLE,
     TABLE_ROW_STATS,
     REVOKE_ACCESS,
-    _LAST = REVOKE_ACCESS
+    PERSIST_SUBCHUNKS,
+    _LAST = PERSIST_SUBCHUNKS
 
 };
 
