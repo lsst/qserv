@@ -64,6 +64,8 @@ SqlRequestType toSqlRequestType(string const& str) {
         return TABLE_ROW_STATS;
     } else if (str == "REVOKE_ACCESS") {
         return REVOKE_ACCESS;
+    } else if (str == "PERSIST_SUBCHUNKS") {
+        return PERSIST_SUBCHUNKS;
     }
     throw invalid_argument("Unknown SQL request type: '" + str + "'");
 }
@@ -111,6 +113,8 @@ string toString(SqlRequestType status) {
             return "TABLE_ROW_STATS";
         case REVOKE_ACCESS:
             return "REVOKE_ACCESS";
+        case PERSIST_SUBCHUNKS:
+            return "PERSIST_SUBCHUNKS";
         default:
             throw logic_error("Unhandled SQL request type: " + to_string(static_cast<int>(status)));
     }
