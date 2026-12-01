@@ -104,45 +104,66 @@ BOOST_AUTO_TEST_CASE(ReplicaInfoFileInfoTest) {
     };
     auto const a = makeFileInfo("A.MYD");
     BOOST_CHECK_EQUAL(a.baseTable(), "A");
-    BOOST_CHECK(not a.isOverlap());
+    BOOST_CHECK(!a.isOverlap());
     BOOST_CHECK(a.isData());
-    BOOST_CHECK(not a.isIndex());
+    BOOST_CHECK(!a.isIndex());
+    BOOST_CHECK(!a.isPartitioned());
 
     auto const b = makeFileInfo("B.MYI");
     BOOST_CHECK_EQUAL(b.baseTable(), "B");
-    BOOST_CHECK(not b.isOverlap());
-    BOOST_CHECK(not b.isData());
+    BOOST_CHECK(!b.isOverlap());
+    BOOST_CHECK(!b.isData());
     BOOST_CHECK(b.isIndex());
+    BOOST_CHECK(!b.isPartitioned());
 
     auto const c = makeFileInfo("C.frm");
     BOOST_CHECK_EQUAL(c.baseTable(), "C");
-    BOOST_CHECK(not c.isOverlap());
-    BOOST_CHECK(not c.isData());
-    BOOST_CHECK(not c.isIndex());
+    BOOST_CHECK(!c.isOverlap());
+    BOOST_CHECK(!c.isData());
+    BOOST_CHECK(!c.isIndex());
+    BOOST_CHECK(!c.isPartitioned());
 
     auto const d = makeFileInfo("D_123.MYD");
     BOOST_CHECK_EQUAL(d.baseTable(), "D");
-    BOOST_CHECK(not d.isOverlap());
+    BOOST_CHECK(!d.isOverlap());
     BOOST_CHECK(d.isData());
-    BOOST_CHECK(not d.isIndex());
+    BOOST_CHECK(!d.isIndex());
+    BOOST_CHECK(!d.isPartitioned());
 
     auto const e = makeFileInfo("EFullOverlap_123.MYD");
     BOOST_CHECK_EQUAL(e.baseTable(), "E");
     BOOST_CHECK(e.isOverlap());
     BOOST_CHECK(e.isData());
-    BOOST_CHECK(not e.isIndex());
+    BOOST_CHECK(!e.isIndex());
+    BOOST_CHECK(!e.isPartitioned());
 
     auto const f = makeFileInfo("FullOverlap_123.MYD");
     BOOST_CHECK_EQUAL(f.baseTable(), "FullOverlap");
-    BOOST_CHECK(not f.isOverlap());
+    BOOST_CHECK(!f.isOverlap());
     BOOST_CHECK(f.isData());
-    BOOST_CHECK(not f.isIndex());
+    BOOST_CHECK(!f.isIndex());
+    BOOST_CHECK(!f.isPartitioned());
 
     auto const g = makeFileInfo("FullOverlap.MYD");
     BOOST_CHECK_EQUAL(g.baseTable(), "FullOverlap");
-    BOOST_CHECK(not g.isOverlap());
+    BOOST_CHECK(!g.isOverlap());
     BOOST_CHECK(g.isData());
-    BOOST_CHECK(not g.isIndex());
+    BOOST_CHECK(!g.isIndex());
+    BOOST_CHECK(!g.isPartitioned());
+
+    auto const h = makeFileInfo("A_123#P#cs0.MYD");
+    BOOST_CHECK_EQUAL(h.baseTable(), "A");
+    BOOST_CHECK(!h.isOverlap());
+    BOOST_CHECK(h.isData());
+    BOOST_CHECK(!h.isIndex());
+    BOOST_CHECK(h.isPartitioned());
+
+    auto const i = makeFileInfo("AFullOverlap_123#P#cs0.MYD");
+    BOOST_CHECK_EQUAL(i.baseTable(), "A");
+    BOOST_CHECK(i.isOverlap());
+    BOOST_CHECK(i.isData());
+    BOOST_CHECK(!i.isIndex());
+    BOOST_CHECK(i.isPartitioned());
 
     LOGS_INFO("ReplicaInfo::FileInfo test ends");
 }

@@ -33,6 +33,7 @@
 // Qserv headers
 #include "replica/config/Config.h"
 #include "replica/config/ConfigDatabase.h"
+#include "replica/config/ConfigDatabaseFamily.h"
 #include "replica/mysql/DatabaseMySQLUtils.h"
 #include "replica/proto/Protocol.h"
 #include "replica/services/ServiceProvider.h"
@@ -131,8 +132,14 @@ bool WorkerCreateReplicaHttpRequest::execute() {
         // The method will throw ConfigUnknownDatabase if the database is invalid.
         DatabaseInfo const databaseInfo = serviceProvider()->config()->databaseInfo(_databaseName);
 
+        // The method will throw ConfigUnknownDatabaseFamily if the database family is invalid.
+        DatabaseFamilyInfo const databaseFamilyInfo =
+                serviceProvider()->config()->databaseFamilyInfo(databaseInfo.family);
+
         // Cache the collection of short names of files to be copied.
-        _files = FileUtils::partitionedFiles(databaseInfo, _chunkNumber);
+        string const partitionPrefix = "cs";
+        _files = FileUtils::partitionedFiles(databaseInfo, _chunkNumber, partitionPrefix,
+                                             databaseFamilyInfo.numStripes, databaseFamilyInfo.numSubStripes);
 
         fs::path const outDir = fs::path(serviceProvider()->config()->get<string>("worker", "data-dir")) /
                                 database::mysql::obj2fs(_databaseName);

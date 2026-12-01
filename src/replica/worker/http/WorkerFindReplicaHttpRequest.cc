@@ -31,6 +31,7 @@
 // Qserv headers
 #include "replica/config/Config.h"
 #include "replica/config/ConfigDatabase.h"
+#include "replica/config/ConfigDatabaseFamily.h"
 #include "replica/mysql/DatabaseMySQLUtils.h"
 #include "replica/services/ServiceProvider.h"
 #include "replica/util/FileUtils.h"
@@ -90,6 +91,17 @@ bool WorkerFindReplicaHttpRequest::execute() {
     // The method will throw ConfigUnknownDatabase if the database is invalid.
     DatabaseInfo const databaseInfo = config->databaseInfo(_databaseName);
 
+    // The method will throw ConfigUnknownDatabaseFamily if the database family is invalid.
+    DatabaseFamilyInfo const databaseFamilyInfo =
+            serviceProvider()->config()->databaseFamilyInfo(databaseInfo.family);
+
+    // Get a collection of files which are expected for the given chunk according to the database and family
+    // info.
+    string const partitionPrefix = "cs";
+    vector<string> const expectedFiles =
+            FileUtils::partitionedFiles(databaseInfo, _chunkNumber, partitionPrefix,
+                                        databaseFamilyInfo.numStripes, databaseFamilyInfo.numSubStripes);
+
     // There are two modes of operation of the code which would depend
     // on a presence (or a lack of that) to calculate control/check sums
     // for the found files.
@@ -143,11 +155,10 @@ bool WorkerFindReplicaHttpRequest::execute() {
         // - assume the request failure for any file system operation failure
         // - assume the successful completion otherwise and adjust the replica
         //   information record accordingly, depending on the findings.
-
         ReplicaInfo::FileInfoCollection fileInfoCollection;
         vector<string> filesForCsProcessing;
-
-        for (auto const& file : FileUtils::partitionedFiles(databaseInfo, _chunkNumber)) {
+        string const partitionPrefix = "cs";
+        for (auto const& file : expectedFiles) {
             fs::path const path = dataDir / file;
             fs::file_status const stat = fs::status(path, ec);
             if (stat.type() == fs::file_type::none) {
@@ -194,10 +205,8 @@ bool WorkerFindReplicaHttpRequest::execute() {
             // Otherwise finish processing the request.
             ReplicaInfo::Status status = ReplicaInfo::Status::NOT_FOUND;
             if (fileInfoCollection.size())
-                status = FileUtils::partitionedFiles(databaseInfo, _chunkNumber).size() ==
-                                         fileInfoCollection.size()
-                                 ? ReplicaInfo::Status::COMPLETE
-                                 : ReplicaInfo::Status::INCOMPLETE;
+                status = expectedFiles.size() == fileInfoCollection.size() ? ReplicaInfo::Status::COMPLETE
+                                                                           : ReplicaInfo::Status::INCOMPLETE;
 
             // Fill in the info on the chunk before finishing the operation
             _replicaInfo = ReplicaInfo(status, worker(), _databaseName, _chunkNumber, util::TimeUtils::now(),
@@ -236,9 +245,8 @@ bool WorkerFindReplicaHttpRequest::execute() {
         // Finalize the operation
         ReplicaInfo::Status status = ReplicaInfo::Status::NOT_FOUND;
         if (fileInfoCollection.size())
-            status = FileUtils::partitionedFiles(databaseInfo, _chunkNumber).size() == fileNames.size()
-                             ? ReplicaInfo::Status::COMPLETE
-                             : ReplicaInfo::Status::INCOMPLETE;
+            status = expectedFiles.size() == fileNames.size() ? ReplicaInfo::Status::COMPLETE
+                                                              : ReplicaInfo::Status::INCOMPLETE;
 
         // Fill in the info on the chunk before finishing the operation
         _replicaInfo = ReplicaInfo(status, worker(), _databaseName, _chunkNumber, util::TimeUtils::now(),
