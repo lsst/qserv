@@ -1202,7 +1202,46 @@ query::DispatchAreaVec RelationGraph::makeDispatchAreas(
 
 void RelationGraph::_dumpGraph() const { dumpGraph(_vertices); }
 
-void RelationGraph::rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping) {
+void RelationGraph::_ensureSubChunkConfinement(QueryContext const& context) {
+    for (auto const& vertex : _vertices) {
+        if (!vertex.nullable && vertex.info->kind == TableInfo::DIRECTOR && vertex.overlap == 0.0) {
+            // If we have a non-nullable director with no required overlap, then we don't need a child filter.
+            return;
+        }
+    }
+
+    // Find a non-nullable child with no required overlap
+    Vertex const* child = nullptr;
+    for (auto const& vertex : _vertices) {
+        if (!vertex.nullable && vertex.info->kind == TableInfo::CHILD && vertex.overlap == 0.0) {
+            child = &vertex;
+            break;
+        }
+    }
+    if (child == nullptr) {
+        // If we allow this, we could end up with duplicates in the results.
+        throw QueryNotEvaluableError("Sub-chunked JOINs require non-nullable director or child table");
+    }
+
+    auto column = std::make_shared<ColumnRef>("", "", child->tr.getAlias(), SUB_CHUNK_COLUMN);
+    if (!context.getTableRefMatch(column)) {
+        throw QueryNotEvaluableError("Sub-chunked JOINs require a subChunkId column on child table " +
+                                     child->info->database + "." + child->info->table);
+    }
+
+    // Add the filter.
+    auto pred = std::make_shared<CompPredicate>();
+    pred->left = query::ValueExpr::newSimple(ValueFactor::newColumnRefFactor(column));
+    pred->op = CompPredicate::EQUALS_OP;
+    pred->right = query::ValueExpr::newSimple(ValueFactor::newConstFactor(SUBCHUNK_TAG));
+    auto factor = std::make_shared<BoolFactor>();
+    factor->_terms.push_back(pred);
+    if (!_query->hasWhereClause()) _query->setWhereClause(std::make_shared<query::WhereClause>());
+    _query->getWhereClause().prependAndTerm(factor);
+}
+
+void RelationGraph::rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping,
+                            QueryContext const& context) {
     LOGS(_log, LOG_LVL_TRACE, __FUNCTION__);
     typedef std::list<Vertex>::iterator ListIter;
 
@@ -1254,6 +1293,8 @@ void RelationGraph::rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping)
                 "Query contains too many table "
                 "references that require overlap");
     }
+
+    _ensureSubChunkConfinement(context);
 
     // Rewrite director table references not requiring overlap as their
     // corresponding sub-chunk templates, and record the names of all

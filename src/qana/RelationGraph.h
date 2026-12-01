@@ -652,7 +652,7 @@ public:
     bool empty() const { return _vertices.empty(); }
 
     /// `rewrite` rewrites the input query into a set of output queries.
-    void rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping);
+    void rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping, query::QueryContext const& context);
 
     void swap(RelationGraph& g);
 
@@ -678,6 +678,13 @@ private:
     void _fuse(query::JoinRef::Type joinType, bool natural, query::JoinSpec::Ptr const& joinSpec,
                RelationGraph& g);
     void _dumpGraph() const;
+
+    /// For subchunk plans where the results from each subchunk will be concatenated, this prevents the tasks
+    /// from producing duplicate result rows by ensuring that they will be filtered either implicitly by the
+    /// director table, or explicitly with a subChunkId filter (added by this function).
+    /// @param context Used to check the child's subChunkId column
+    /// @throws QueryNotEvaluableError If no suitable child exists or the column is missing.
+    void _ensureSubChunkConfinement(query::QueryContext const& context);
 
     // Graph validation
     bool _validate(query::SecIdxRestrictorVecPtr const& restrictors,
