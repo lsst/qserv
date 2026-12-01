@@ -60,10 +60,17 @@ public:
     /**
      * @param databaseInfo the description of the database and tables
      * @param chunk the chunk number
+     * @param partitionPrefix the optional prefix for partitioned files (default is for the pre-materialized
+     * sub-chunks)
+     * @param numStripes the optional number of stripes
+     * @param numSubStripes the optional number of sub-stripes
      * @return a list of all file names representing partitioned tables
      *  of a database and a chunk.
      */
-    static std::vector<std::string> partitionedFiles(DatabaseInfo const& databaseInfo, unsigned int chunk);
+    static std::vector<std::string> partitionedFiles(DatabaseInfo const& databaseInfo, unsigned int chunk,
+                                                     std::string const& partitionPrefix = "cs",
+                                                     unsigned int const numStripes = 340,
+                                                     unsigned int const numSubStripes = 3);
 
     /**
      * @param databaseInfo the description of the database and tables
@@ -76,12 +83,13 @@ public:
      * the name. The file name are expected to match one of the following patterns:
      * @code
      *   <table>_<chunk>.<ext>
-     *   <table>FullOverlap_<chunk>.<ext>
      * @endcode
      * Where:
      *   <table> - is the name of a valid partitioned table as per the database info
      *   <chunk> - is a numeric chunk number
      *   <ext>   - is one of the database file extensions
+     * @note The file name may also include the MySQL partitioning pattern (e.g., '#P#cs0') before the
+     * extension.
      * @param parsed the tuple to be initialized upon the successful completion
      * @param fileName the name of a file (no directory name) including its extension
      * @param databaseInfo the database specification

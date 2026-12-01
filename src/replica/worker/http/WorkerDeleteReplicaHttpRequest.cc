@@ -31,6 +31,7 @@
 // Qserv headers
 #include "replica/config/Config.h"
 #include "replica/config/ConfigDatabase.h"
+#include "replica/config/ConfigDatabaseFamily.h"
 #include "replica/mysql/DatabaseMySQLUtils.h"
 #include "replica/proto/Protocol.h"
 #include "replica/services/ServiceProvider.h"
@@ -90,8 +91,15 @@ bool WorkerDeleteReplicaHttpRequest::execute() {
     // The method will throw ConfigUnknownDatabase if the database is invalid.
     DatabaseInfo const databaseInfo = serviceProvider()->config()->databaseInfo(_databaseName);
 
+    // The method will throw ConfigUnknownDatabaseFamily if the database family is invalid.
+    DatabaseFamilyInfo const databaseFamilyInfo =
+            serviceProvider()->config()->databaseFamilyInfo(databaseInfo.family);
+
     // The collection of short names of files to be deleted.
-    vector<string> const files = FileUtils::partitionedFiles(databaseInfo, _chunkNumber);
+    string const partitionPrefix = "cs";
+    vector<string> const files =
+            FileUtils::partitionedFiles(databaseInfo, _chunkNumber, partitionPrefix,
+                                        databaseFamilyInfo.numStripes, databaseFamilyInfo.numSubStripes);
 
     // The data folder will be locked while performing the operation
     int numFilesDeleted = 0;
