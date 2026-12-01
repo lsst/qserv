@@ -7,6 +7,8 @@
         "auto-register-workers": 1,
         "qserv-sync-force": 1,
         "chunk-map-update": 1,
+        "enable-replica-rebalance": 0,
+        "purge-excess-replicas": 0,
         "http-root": "/usr/local/qserv/www"
     }
 }
