@@ -104,6 +104,9 @@ public:
         // @return 'true' if this is the index file
         bool isIndex() const { return name.substr(name.size() - 4, 4) == ".MYI"; }
 
+        /// @return 'true' if this file belongs to a MySQL-partitioned table
+        bool isPartitioned() const;
+
         /// @return JSON representation of the object
         nlohmann::json toJson() const;
 

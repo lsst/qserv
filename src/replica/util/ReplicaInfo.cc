@@ -68,8 +68,14 @@ string ReplicaInfo::FileInfo::baseTable() const {
 
 bool ReplicaInfo::FileInfo::isOverlap() const {
     string const noChunkNoExt = _removeChunkAndExt();
-    return noChunkNoExt.size() > _overlapSize and
+    return noChunkNoExt.size() > _overlapSize &&
            0 == noChunkNoExt.compare(noChunkNoExt.size() - _overlapSize, _overlapSize, "FullOverlap");
+}
+
+bool ReplicaInfo::FileInfo::isPartitioned() const {
+    auto const hashPos = name.find_first_of('#');
+    return hashPos != string::npos && name.size() > _extSize &&
+           (name.substr(name.size() - _extSize) == ".MYD" || name.substr(name.size() - _extSize) == ".MYI");
 }
 
 string ReplicaInfo::FileInfo::_removeChunkAndExt() const {

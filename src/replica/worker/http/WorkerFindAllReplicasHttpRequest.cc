@@ -30,6 +30,7 @@
 // Qserv headers
 #include "replica/config/Config.h"
 #include "replica/config/ConfigDatabase.h"
+#include "replica/config/ConfigDatabaseFamily.h"
 #include "replica/mysql/DatabaseMySQLUtils.h"
 #include "replica/proto/Protocol.h"
 #include "replica/services/ServiceProvider.h"
@@ -92,6 +93,10 @@ bool WorkerFindAllReplicasHttpRequest::execute() {
 
     // The method will throw ConfigUnknownDatabase if the database is invalid.
     DatabaseInfo const databaseInfo = config->databaseInfo(_databaseName);
+
+    // The method will throw ConfigUnknownDatabaseFamily if the database family is invalid.
+    DatabaseFamilyInfo const databaseFamilyInfo =
+            serviceProvider()->config()->databaseFamilyInfo(databaseInfo.family);
 
     // Scan the data directory to find all files which match the expected pattern(s)
     // and group them by their chunk number
@@ -162,14 +167,17 @@ bool WorkerFindAllReplicasHttpRequest::execute() {
         }
     }
 
-    // Analyze results to see which chunks are complete using chunk 0 as an example
-    // of the total number of files which are normally associated with each chunk.
-    size_t const numFilesPerChunkRequired = FileUtils::partitionedFiles(databaseInfo, 0).size();
+    // Analyze results to see which chunks are complete.
+    string const partitionPrefix = "cs";
     for (auto const& entry : chunk2fileInfoCollection) {
         unsigned int const chunk = entry.first;
         size_t const numFiles = entry.second.size();
+        size_t const numFilesPerChunkRequired =
+                FileUtils::partitionedFiles(databaseInfo, 0, partitionPrefix, databaseFamilyInfo.numStripes,
+                                            databaseFamilyInfo.numSubStripes)
+                        .size();
         _replicaInfoCollection.emplace_back(
-                numFiles < numFilesPerChunkRequired ? ReplicaInfo::INCOMPLETE : ReplicaInfo::COMPLETE,
+                numFiles == numFilesPerChunkRequired ? ReplicaInfo::COMPLETE : ReplicaInfo::INCOMPLETE,
                 worker(), _databaseName, chunk, util::TimeUtils::now(), chunk2fileInfoCollection[chunk]);
     }
     setStatus(lock, protocol::Status::SUCCESS);
