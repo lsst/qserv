@@ -23,6 +23,7 @@
 
 // System headers
 #include <memory>
+#include <mutex>
 #include <string>
 
 // Third party headers
@@ -92,6 +93,8 @@ private:
 
     /// Result of the operation
     ReplicaInfoCollection _replicaInfoCollection;
+
+    static std::mutex _debugPrintMtx;  ///< Mutex to serialize debugging printout
 };
 
 }  // namespace lsst::qserv::replica
