@@ -58,6 +58,8 @@ LOG_LOGGER _log = LOG_GET("lsst.qserv.replica.WorkerFindAllReplicasHttpRequest")
 
 namespace lsst::qserv::replica {
 
+mutex WorkerFindAllReplicasHttpRequest::_debugPrintMtx;
+
 shared_ptr<WorkerFindAllReplicasHttpRequest> WorkerFindAllReplicasHttpRequest::create(
         shared_ptr<ServiceProvider> const& serviceProvider, string const& worker,
         protocol::QueuedRequestHdr const& hdr, protocol::RequestParams const& params,
@@ -179,6 +181,21 @@ bool WorkerFindAllReplicasHttpRequest::execute() {
         _replicaInfoCollection.emplace_back(
                 numFiles == numFilesPerChunkRequired ? ReplicaInfo::COMPLETE : ReplicaInfo::INCOMPLETE,
                 worker(), _databaseName, chunk, util::TimeUtils::now(), chunk2fileInfoCollection[chunk]);
+    }
+
+    // DEBUG: to be removed
+    {
+        lock_guard<mutex> guard(_debugPrintMtx);
+        for (auto const& replicaInfo : _replicaInfoCollection) {
+            LOGS(_log, LOG_LVL_DEBUG,
+                 "REPLICA: Database: " << replicaInfo.database() << ", chunk: " << replicaInfo.chunk()
+                                       << ", status: " << ReplicaInfo::status2string(replicaInfo.status())
+                                       << ", numFiles: " << replicaInfo.fileInfo().size());
+            for (auto const& fileInfo : replicaInfo.fileInfo()) {
+                LOGS(_log, LOG_LVL_DEBUG,
+                     "REPLICA:   File: " << fileInfo.name << ", size: " << fileInfo.size);
+            }
+        }
     }
     setStatus(lock, protocol::Status::SUCCESS);
     return true;
