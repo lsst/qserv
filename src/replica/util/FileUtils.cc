@@ -61,7 +61,7 @@ vector<string> const extensions{"frm", "MYD", "MYI"};
  * @return 'true' if this is a valid file extension
  */
 bool isValidExtention(string const& str) {
-    return extensions.end() != find(extensions.begin(), extensions.end(), str) || str == "part";
+    return extensions.end() != find(extensions.begin(), extensions.end(), str) || str == "par";
 }
 
 /**
@@ -101,9 +101,9 @@ vector<string> FileUtils::partitionedFiles(DatabaseInfo const& databaseInfo, uns
             lsst::sphgeom::Chunker const chunker(numStripes, numSubStripes);
             vector<int> const subChunks = chunker.getAllSubChunks(chunk);
             result.push_back(file + ".frm");
-            result.push_back(file + ".part");
+            result.push_back(file + ".par");
             result.push_back(fileOverlap + ".frm");
-            result.push_back(fileOverlap + ".part");
+            result.push_back(fileOverlap + ".par");
             for (auto const& subChunk : subChunks) {
                 result.push_back(file + "#P#" + partitionPrefix + to_string(subChunk) + ".MYD");
                 result.push_back(file + "#P#" + partitionPrefix + to_string(subChunk) + ".MYI");

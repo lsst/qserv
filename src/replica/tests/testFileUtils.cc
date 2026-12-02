@@ -320,9 +320,9 @@ BOOST_AUTO_TEST_CASE(FileUtils_partitionedFiles) {
 
     expectedFiles.clear();
     expectedFiles.insert("Object_" + to_string(chunk) + ".frm");
-    expectedFiles.insert("Object_" + to_string(chunk) + ".part");
+    expectedFiles.insert("Object_" + to_string(chunk) + ".par");
     expectedFiles.insert("ObjectFullOverlap_" + to_string(chunk) + ".frm");
-    expectedFiles.insert("ObjectFullOverlap_" + to_string(chunk) + ".part");
+    expectedFiles.insert("ObjectFullOverlap_" + to_string(chunk) + ".par");
     for (auto const& subChunk : subChunks) {
         expectedFiles.insert("Object_" + to_string(chunk) + "#P#" + partitionPrefix + to_string(subChunk) +
                              ".MYD");
@@ -442,11 +442,11 @@ BOOST_AUTO_TEST_CASE(FileUtils_parsePartitionedFile) {
     BOOST_CHECK(!FileUtils::parsePartitionedFile(parsed, fileName, database));
 
     // Test files of the MySQL-partitioned tables
-    fileName = "Object_" + to_string(chunk) + ".part";
+    fileName = "Object_" + to_string(chunk) + ".par";
     BOOST_CHECK(FileUtils::parsePartitionedFile(parsed, fileName, database));
     BOOST_CHECK_EQUAL(get<0>(parsed), "Object");
     BOOST_CHECK_EQUAL(get<1>(parsed), chunk);
-    BOOST_CHECK_EQUAL(get<2>(parsed), "part");
+    BOOST_CHECK_EQUAL(get<2>(parsed), "par");
 
     fileName = "Object_" + to_string(chunk) + "#P#cs0.MYD";
     BOOST_CHECK(FileUtils::parsePartitionedFile(parsed, fileName, database));
