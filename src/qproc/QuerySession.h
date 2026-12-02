@@ -121,7 +121,9 @@ public:
     void addChunk(ChunkSpec const& cs);
     void setDummy();
 
-    /// @return true if this query runs against the dummy chunk rather than real chunk coverage.
+    /**
+     * @return true if this query runs against the dummy chunk
+     */
     bool isDummy() const { return _isDummy; }
 
     /**

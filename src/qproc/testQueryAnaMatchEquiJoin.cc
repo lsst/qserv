@@ -238,7 +238,7 @@ BOOST_AUTO_TEST_CASE(OverlapSubChunkReferences) {
     }
 }
 
-BOOST_AUTO_TEST_CASE(AnchorSubChunkStillOptimized) {
+BOOST_AUTO_TEST_CASE(CoreTableSubChunkOptimized) {
     qsTest.sqlConfig =
             SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
                                                       {{"Object", {"objectIdObjTest", "subChunkId"}},

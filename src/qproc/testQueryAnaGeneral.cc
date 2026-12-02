@@ -2345,6 +2345,31 @@ BOOST_AUTO_TEST_CASE(SecondaryIndexAndAreaOnDifferentDirectors) {
     BOOST_CHECK(queries[1].find("SimRefObjectFullOverlap_100_") == std::string::npos);
 }
 
+// Restriction columns are case insensitive.
+BOOST_AUTO_TEST_CASE(RestrictionColumnCase) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST", {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}}}}}));
+    for (auto const& lookup : {"b.OBJECTIDOBJTEST=1", "b.objectidobjtest IN (1,2)"}) {
+        BOOST_TEST_CONTEXT(lookup) {
+            auto qs = queryAnaHelper.buildQuerySession(
+                    qsTest, std::string("SELECT a.objectIdObjTest FROM Object a, Object b "
+                                        "WHERE scisql_angSep(a.ra_Test,a.decl_Test,b.ra_Test,b.decl_Test)"
+                                        "<0.01 AND ") +
+                                    lookup);
+            auto restrictors = qs->getSecIdxRestrictors();
+            BOOST_REQUIRE(restrictors);
+            BOOST_REQUIRE_EQUAL(restrictors->size(), 1U);
+            qs->addChunk(ChunkSpec::makeFake(100, true));
+            auto templates = qs->makeQueryTemplates();
+            auto spec = qs->buildChunkQuerySpec(templates, *qs->cQueryBegin());
+            auto const& queries = spec->queries->getTemplates();
+            BOOST_REQUIRE_EQUAL(queries.size(), 2U);
+            BOOST_CHECK(queries[1].find("`ObjectFullOverlap_100_%S\007S%` AS `a`") != std::string::npos);
+            BOOST_CHECK(queries[1].find("`Object_100_%S\007S%` AS `b`") != std::string::npos);
+        }
+    }
+}
+
 BOOST_AUTO_TEST_CASE(SecondaryIndexChildLocality) {
     qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
             {{"LSST", {{"Object", {"objectIdObjTest"}}, {"Source2", {"objectIdObjTest"}}}}}));
