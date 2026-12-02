@@ -42,13 +42,17 @@
 #include "replica/mysql/DatabaseMySQLUtils.h"
 #include "util/String.h"
 
+// LSST headers
+#include "lsst/sphgeom/Chunker.h"
+
 using namespace std;
 using namespace lsst::qserv::replica;
 namespace fs = std::filesystem;
 
 namespace {
 
-/// Standard file extension of the MyISAM (and derived) engine's table files
+/// Standard file extension of the MyISAM (and derived) engine's table files for tables which
+/// are not MySQL-partitioned tables.
 vector<string> const extensions{"frm", "MYD", "MYI"};
 
 /**
@@ -57,7 +61,7 @@ vector<string> const extensions{"frm", "MYD", "MYI"};
  * @return 'true' if this is a valid file extension
  */
 bool isValidExtention(string const& str) {
-    return extensions.end() != find(extensions.begin(), extensions.end(), str);
+    return extensions.end() != find(extensions.begin(), extensions.end(), str) || str == "par";
 }
 
 /**
@@ -82,20 +86,35 @@ size_t const maxFileNameLength = 255;
 
 namespace lsst::qserv::replica {
 
-vector<string> FileUtils::partitionedFiles(DatabaseInfo const& databaseInfo, unsigned int chunk) {
+vector<string> FileUtils::partitionedFiles(DatabaseInfo const& databaseInfo, unsigned int chunk,
+                                           string const& partitionPrefix, unsigned int const numStripes,
+                                           unsigned int const numSubStripes) {
     vector<string> result;
 
     string const chunkSuffix = "_" + to_string(chunk);
 
-    for (auto&& table : databaseInfo.partitionedTables()) {
-        string const tableFsName = database::mysql::obj2fs(table);
+    for (auto const& tableName : databaseInfo.partitionedTables()) {
+        string const tableFsName = database::mysql::obj2fs(tableName);
         string const file = tableFsName + chunkSuffix;
-        for (const string& ext : ::extensions) {
-            result.push_back(file + "." + ext);
-        }
         string const fileOverlap = tableFsName + "FullOverlap" + chunkSuffix;
-        for (const string& ext : ::extensions) {
-            result.push_back(fileOverlap + "." + ext);
+        if (databaseInfo.findTable(tableName).persistSubChunks) {
+            lsst::sphgeom::Chunker const chunker(numStripes, numSubStripes);
+            vector<int> const subChunks = chunker.getAllSubChunks(chunk);
+            result.push_back(file + ".frm");
+            result.push_back(file + ".par");
+            result.push_back(fileOverlap + ".frm");
+            result.push_back(fileOverlap + ".par");
+            for (auto const& subChunk : subChunks) {
+                result.push_back(file + "#P#" + partitionPrefix + to_string(subChunk) + ".MYD");
+                result.push_back(file + "#P#" + partitionPrefix + to_string(subChunk) + ".MYI");
+                result.push_back(fileOverlap + "#P#" + partitionPrefix + to_string(subChunk) + ".MYD");
+                result.push_back(fileOverlap + "#P#" + partitionPrefix + to_string(subChunk) + ".MYI");
+            }
+        } else {
+            for (const string& ext : ::extensions) {
+                result.push_back(file + "." + ext);
+                result.push_back(fileOverlap + "." + ext);
+            }
         }
     }
     return result;
@@ -115,8 +134,7 @@ vector<string> FileUtils::regularFiles(DatabaseInfo const& databaseInfo) {
 bool FileUtils::parsePartitionedFile(tuple<string, unsigned int, string>& parsed, string const& fileName,
                                      DatabaseInfo const& databaseInfo) {
     // Find the extension of the file and evaluate it if found
-
-    string::size_type const posBeforeExention = fileName.rfind('.');
+    string::size_type const posBeforeExention = fileName.find('.');
     if (posBeforeExention == string::npos) return false;  // not found
 
     string const extention = fileName.substr(posBeforeExention + 1);  // excluding '.'
