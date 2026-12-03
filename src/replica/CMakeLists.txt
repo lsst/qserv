@@ -57,6 +57,7 @@ function(REPLICA_UTILS)
 endfunction()
 
 replica_utils(
+    qserv-replica-fixup-files
     qserv-replica-master-http
     qserv-replica-registry
     qserv-replica-test-aws-s3
