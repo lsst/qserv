@@ -7,6 +7,7 @@ target_sources(replica_jobs PRIVATE
     DeleteWorkerJob.cc
     FindAllJob.cc
     FixUpJob.cc
+    FixUpFilesJob.cc
     DirectorIndexJob.cc
     Job.cc
     MoveReplicaJob.cc
