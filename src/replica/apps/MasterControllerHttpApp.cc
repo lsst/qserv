@@ -112,11 +112,11 @@ int MasterControllerHttpApp::runImpl() {
     auto self = shared_from_base<MasterControllerHttpApp>();
 
     _replicationTask = ReplicationTask::create(
-            _controller, [self](shared_ptr<Task> const& ptr) { self->_isFailed.fail(); });
+            _controller, [self](shared_ptr<Task> const& ptr) { self->_isFailed.store(true); });
     _replicationTask->start();
 
     _healthMonitorTask = HealthMonitorTask::create(
-            _controller, [self](shared_ptr<Task> const& ptr) { self->_isFailed.fail(); },
+            _controller, [self](shared_ptr<Task> const& ptr) { self->_isFailed.store(true); },
             [self](string const& worker2evict) { self->_evict(worker2evict); });
     _healthMonitorTask->start();
 
@@ -159,9 +159,9 @@ void MasterControllerHttpApp::_evict(string const& worker) {
     auto self = shared_from_base<MasterControllerHttpApp>();
 
     _deleteWorkerTask = DeleteWorkerTask::create(
-            _controller, [self](shared_ptr<Task> const& ptr) { self->_isFailed.fail(); }, worker);
+            _controller, [self](shared_ptr<Task> const& ptr) { self->_isFailed.store(true); }, worker);
     _deleteWorkerTask->startAndWait(
-            [self](shared_ptr<Task> const& ptr) -> bool { return self->_isFailed(); });
+            [self](shared_ptr<Task> const& ptr) -> bool { return self->_isFailed.load(); });
     _deleteWorkerTask->stop();  // it's safe to call this method even if the thread is
                                 // no longer running.
 
@@ -170,7 +170,7 @@ void MasterControllerHttpApp::_evict(string const& worker) {
 
     // Resume the normal replication sequence unless a catastrophic failure
     // in the system has been detected
-    if (not _isFailed()) _replicationTask->start();
+    if (!_isFailed.load()) _replicationTask->start();
 
     _logWorkerEvictionFinishedEvent(worker);
 }
@@ -268,7 +268,7 @@ void MasterControllerHttpApp::_registryUpdateLoop() {
     string const requestContext =
             _controllerName4log() + ": '" + http::method2string(method) + "' request to '" + url + "'";
     http::Client client(method, url, request.dump(), headers);
-    while (!_isFailed()) {
+    while (!_isFailed.load()) {
         try {
             json const response = client.readAsJson();
             if (0 == response.at("success").get<int>()) {
