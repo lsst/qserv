@@ -118,7 +118,7 @@ json UserQueryExplain::_getQueryInfo() const {
     qInfo["chunks_matched"] = qs.isDummy() ? 0 : qs.getChunksSize();
 
     qInfo["area_restrictors"] = restrictorsToString(qs.getAreaRestrictors());
-    qInfo["secidx_restrictors"] = restrictorsToString(qs.getSecIdxRestrictors());
+    qInfo["secidx_restrictors"] = restrictorsToString(qs.getDispatchSecIdxRestrictors());
 
     qInfo["scan_interactive"] = qs.getScanInteractive();
     auto const scanInfo = qs.getScanInfo();
