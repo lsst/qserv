@@ -22,12 +22,12 @@
 #define LSST_QSERV_MASTERCONTROLLERHTTPAPP_H
 
 // System headers
+#include <atomic>
 #include <memory>
 #include <string>
 
 // Qserv headers
 #include "replica/apps/Application.h"
-#include "replica/util/OneWayFailer.h"
 
 // Forward declarations
 namespace lsst::qserv::replica {
@@ -129,9 +129,8 @@ private:
      */
     void _registryUpdateLoop();
 
-    /// This flag will be raised by any thread if a non-recoverable
-    /// catastrophic failure will be detected.
-    OneWayFailer _isFailed;
+    /// This flag will be raised by any thread if a non-recoverable catastrophic failure will be detected.
+    std::atomic<bool> _isFailed{false};
 
     /// The controller for launching operations with the Replication system services.
     std::shared_ptr<Controller> _controller;
