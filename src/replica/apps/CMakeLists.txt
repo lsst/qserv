@@ -7,6 +7,7 @@ target_sources(replica_apps PRIVATE
     Application.cc
     ApplicationColl.cc
     ApplicationTypes.cc
+    FixUpFilesApp.cc
     TestAwsS3App.cc
     MasterControllerHttpApp.cc
     QservXrootdSsiApp.cc
