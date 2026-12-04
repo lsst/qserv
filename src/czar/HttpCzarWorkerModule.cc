@@ -69,12 +69,15 @@ json HttpCzarWorkerModule::executeImpl(string const& subModuleName) {
     debug(func);
     cconfig::CzarConfig::instance()->replicationInstanceId();
     enforceCzarName(func);
-    if (subModuleName == "QUERYJOB-ERROR")
+    if (subModuleName == "QUERYJOB-ERROR") {
         return _queryJobError();
-    else if (subModuleName == "QUERYJOB-READY") {
+    } else if (subModuleName == "QUERYJOB-READY") {
         return _queryJobReady();
-    } else if (subModuleName == "WORKERCZARCOMISSUE")
+    } else if (subModuleName == "WORKERCZARCOMISSUE") {
         return _workerCzarComIssue();
+    } else if (subModuleName == "ACTIVEWORKER-STATUS") {
+        return _activeWorkerStatus();
+    }
     throw invalid_argument(context() + func + " unsupported sub-module");
 }
 
@@ -96,6 +99,13 @@ json HttpCzarWorkerModule::_workerCzarComIssue() {
     debug(__func__);
     checkApiVersion(__func__, 34);
     auto ret = _handleWorkerCzarComIssue(__func__);
+    return ret;
+}
+
+json HttpCzarWorkerModule::_activeWorkerStatus() {
+    debug(__func__);
+    checkApiVersion(__func__, 63);
+    auto ret = _handleActiveWorkerStatus(__func__);
     return ret;
 }
 
@@ -137,6 +147,18 @@ json HttpCzarWorkerModule::_handleJobReady(string const& func) {
         protojson::ExecutiveRespMsg respMsg(false, false, 0, 0, 0, "parse", iaEx.what());
         return respMsg.toJson();
     }
+}
+
+json HttpCzarWorkerModule::_handleActiveWorkerStatus(string const& func) {
+    string const fName = "HttpCzarWorkerModule::_handleActiveWorkerStatus";
+    LOGS(_log, LOG_LVL_DEBUG, fName << " start");
+
+    auto awMap = czar::Czar::getCzar()->getActiveWorkerMap();
+    json resp;
+    if (awMap != nullptr) {
+        resp = awMap->toJson();
+    }
+    return resp;
 }
 
 json HttpCzarWorkerModule::_handleWorkerCzarComIssue(string const& func) {

@@ -92,6 +92,7 @@ json WorkerContactInfo::_toJson() const {
     jsWorker["management-host-name"] = _wHostName;
     jsWorker["management-port"] = _wPort;
     jsWorker["w-startup-time"] = _wStartupTime;
+    jsWorker["update-time-ms"] = millisecSinceEpoch(_regUpdateTime);
     return jsWorker;
 }
 

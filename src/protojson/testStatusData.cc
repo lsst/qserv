@@ -85,11 +85,16 @@ BOOST_AUTO_TEST_CASE(WorkerQueryStatusData) {
 
     auto start = lsst::qserv::CLOCK::now();
     auto workerA = WorkerContactInfo::create("sd_workerA", "host_w1", "mgmhost_a", 3421, start);
+    auto withoutRegUpdateTime = [](nlohmann::json status) {
+        status["workerinfo"].erase("update-time-ms");
+        return status;
+    };
 
     auto workerB = WorkerContactInfo::create("sd_workerB", "host_w2", "mgmhost_a", 3421, start);
     auto workerC = WorkerContactInfo::create("sd_workerC", "host_w3", "mgmhost_b", 3422, start);
 
     auto jsWorkerA = workerA->toJson();
+    BOOST_REQUIRE(jsWorkerA["update-time-ms"] == lsst::qserv::millisecSinceEpoch(start));
     auto start1Sec = start + 1s;
     auto workerA1 = WorkerContactInfo::createFromJsonWorker(jsWorkerA, start1Sec);
     BOOST_REQUIRE(workerA->isSameContactInfo(*workerA1));
@@ -105,7 +110,7 @@ BOOST_AUTO_TEST_CASE(WorkerQueryStatusData) {
             lsst::qserv::protojson::WorkerQueryStatusData::createFromJson(*jsDataA, authContext_, start1Sec);
 
     auto jsDataA1 = wqsdA1->toJson(maxLifetime);
-    BOOST_REQUIRE(*jsDataA == *jsDataA1);
+    BOOST_REQUIRE(withoutRegUpdateTime(*jsDataA) == withoutRegUpdateTime(*jsDataA1));
 
     vector<lsst::qserv::QueryId> qIdsDelFiles = {7, 8, 9, 15, 25, 26, 27, 30};
     vector<lsst::qserv::QueryId> qIdsKeepFiles = {1, 2, 3, 4, 6, 10, 13, 19, 33};
@@ -114,7 +119,7 @@ BOOST_AUTO_TEST_CASE(WorkerQueryStatusData) {
     }
 
     jsDataA = wqsdA->toJson(maxLifetime);
-    BOOST_REQUIRE(*jsDataA != *jsDataA1);
+    BOOST_REQUIRE(withoutRegUpdateTime(*jsDataA) != withoutRegUpdateTime(*jsDataA1));
 
     for (auto const qIdKF : qIdsKeepFiles) {
         wqsdA->qIdDoneKeepFiles[qIdKF] = start;
@@ -128,19 +133,19 @@ BOOST_AUTO_TEST_CASE(WorkerQueryStatusData) {
     auto workerAFromJson =
             lsst::qserv::protojson::WorkerQueryStatusData::createFromJson(*jsDataA, authContext_, start5Sec);
     auto jsWorkerAFromJson = workerAFromJson->toJson(maxLifetime);
-    BOOST_REQUIRE(*jsDataA == *jsWorkerAFromJson);
+    BOOST_REQUIRE(withoutRegUpdateTime(*jsDataA) == withoutRegUpdateTime(*jsWorkerAFromJson));
 
     wqsdA->addDeadUberJobs(12, {34}, start5Sec);
     wqsdA->addDeadUberJobs(91, {77}, start5Sec);
     wqsdA->addDeadUberJobs(1059, {1, 4, 6, 7, 8, 10, 3, 22, 93}, start5Sec);
 
     jsDataA = wqsdA->toJson(maxLifetime);
-    BOOST_REQUIRE(*jsDataA != *jsWorkerAFromJson);
+    BOOST_REQUIRE(withoutRegUpdateTime(*jsDataA) != withoutRegUpdateTime(*jsWorkerAFromJson));
 
     workerAFromJson =
             lsst::qserv::protojson::WorkerQueryStatusData::createFromJson(*jsDataA, authContext_, start5Sec);
     jsWorkerAFromJson = workerAFromJson->toJson(maxLifetime);
-    BOOST_REQUIRE(*jsDataA == *jsWorkerAFromJson);
+    BOOST_REQUIRE(withoutRegUpdateTime(*jsDataA) == withoutRegUpdateTime(*jsWorkerAFromJson));
 
     // Make the response, which contains lists of the items handled by the workers.
     auto jsWorkerResp = workerAFromJson->buildResponseJson(wkrStartTime);

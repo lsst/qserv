@@ -73,6 +73,9 @@ private:
     /// Called to indicate there were problems with the worker trying to reach this czar.
     nlohmann::json _workerCzarComIssue();
 
+    /// Return what this czar believes is the current status of the workers.
+    nlohmann::json _activeWorkerStatus();
+
     /// Translates the message and calls the Czar to collect the data.
     nlohmann::json _handleJobReady(std::string const& func);
 
@@ -81,6 +84,9 @@ private:
 
     /// Translates the issues and calls the Czar to take action.
     nlohmann::json _handleWorkerCzarComIssue(std::string const& func);
+
+    /// Return what this czar believes is the current status of the workers.
+    nlohmann::json _handleActiveWorkerStatus(std::string const& func);
 };
 
 }  // namespace lsst::qserv::czar

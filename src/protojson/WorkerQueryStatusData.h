@@ -125,7 +125,7 @@ public:
         return Ptr(new WorkerContactInfo(wId_, wHostAddr_, wHostName_, wPort_, updateTime_));
     }
 
-    /// Ignores _registryUpdateTime as that is not set to or from json.
+    /// Ignores _regUpdateTime, which may differ across status-message round trips.
     bool operator==(WorkerContactInfo const& other) const;
     bool operator!=(WorkerContactInfo const& other) const { return !(*this == other); }
 

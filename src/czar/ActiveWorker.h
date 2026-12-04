@@ -148,6 +148,9 @@ public:
 
     State getState() const;
 
+    /// Return the worker contact information and current state.
+    nlohmann::json toJson() const;
+
     std::string dump() const;
 
 private:
@@ -229,6 +232,9 @@ public:
     /// Once the czar has completed the user query, the `qId` will be added to
     /// `addToDoneDeleteFiles` so the workers will delete the files.
     void addToDoneKeepFiles(QueryId qId);
+
+    /// Return the active workers keyed by worker ID.
+    nlohmann::json toJson() const;
 
 private:
     std::map<std::string, ActiveWorker::Ptr> _awMap;  ///< Key is worker id.

@@ -228,6 +228,15 @@ ActiveWorker::State ActiveWorker::getState() const {
     return _state;
 }
 
+json ActiveWorker::toJson() const {
+    lock_guard<mutex> lg(_aMtx);
+    json result = json::object();
+    result["state"] = getStateStr(_state);
+    auto const wInfo = _wqsData->getWInfo();
+    result["worker"] = (wInfo == nullptr) ? json() : wInfo->toJson();
+    return result;
+}
+
 string ActiveWorker::dump() const {
     lock_guard<mutex> lg(_aMtx);
     return _dump();
@@ -282,6 +291,15 @@ void ActiveWorkerMap::addToDoneKeepFiles(QueryId qId) {
         awPtr->addToDoneKeepFiles(qId);
         awPtr->removeDeadUberJobsFor(qId);
     }
+}
+
+json ActiveWorkerMap::toJson() const {
+    lock_guard<mutex> lck(_awMapMtx);
+    json result = json::object();
+    for (auto const& [workerId, worker] : _awMap) {
+        result[workerId] = worker->toJson();
+    }
+    return result;
 }
 
 ActiveWorkerMap::ActiveWorkerMap(std::shared_ptr<cconfig::CzarConfig> const& czarConfig)
