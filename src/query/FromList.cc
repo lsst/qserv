@@ -34,12 +34,66 @@
 // System headers
 #include <algorithm>
 #include <iterator>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 // Qserv headers
+#include "query/JoinRef.h"
 #include "util/IterableFormatter.h"
 #include "util/PointerCompare.h"
 
+namespace {
+
+using namespace lsst::qserv;
+
+/// A table reference, and whether it is NULL-supplying.
+typedef std::vector<std::pair<query::TableRef const*, bool>> TableList;
+
+/// Append `t` and any tables reached through its JOIN(s) to `tables` in FROM-list order.
+void addTables(query::TableRef const& t, bool inheritedNullSupplying, TableList& tables) {
+    size_t const relationBegin = tables.size();
+    tables.emplace_back(&t, inheritedNullSupplying);
+
+    for (auto const& joinRef : t.getJoins()) {
+        auto const joinType = joinRef->getJoinType();
+        bool const nullsOnLeft = joinType == query::JoinRef::RIGHT || joinType == query::JoinRef::FULL;
+        bool const nullsOnRight = joinType == query::JoinRef::LEFT || joinType == query::JoinRef::FULL;
+        if (nullsOnLeft) {
+            for (size_t i = relationBegin; i < tables.size(); ++i) {
+                tables[i].second = true;
+            }
+        }
+        auto const right = joinRef->getRight();
+        if (!right) {
+            throw std::logic_error("NULL joined TableRef");
+        }
+        // A NULL-supplying relation makes all tables within it NULL-supplying
+        addTables(*right, inheritedNullSupplying || nullsOnRight, tables);
+    }
+}
+
+}  // namespace
+
 namespace lsst::qserv::query {
+
+std::unordered_set<TableRef const*> FromList::findNullSupplyingTables() const {
+    if (!_tableRefs) {
+        throw std::logic_error("NULL TableRefListPtr");
+    }
+    TableList tables;
+    for (auto const& t : *_tableRefs) {
+        if (!t) {
+            throw std::logic_error("NULL TableRef::Ptr");
+        }
+        addTables(*t, false, tables);
+    }
+    std::unordered_set<TableRef const*> result;
+    for (auto const& [table, nullSupplying] : tables) {
+        if (nullSupplying) result.insert(table);
+    }
+    return result;
+}
 
 std::string FromList::getGenerated() {
     QueryTemplate qt;
