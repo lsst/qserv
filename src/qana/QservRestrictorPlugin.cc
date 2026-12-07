@@ -107,20 +107,17 @@ public:
             throw qana::AnalysisError("Invalid db/table:" + db + "." + table);
         }
         css::PartTableParams const& partParam = _css.getPartTableParams(db, table);
-        // Is table chunked?
-        if (!partParam.isChunked()) {
-            return;  // Do nothing for non-chunked tables
+        if (partParam.isChunked()) {
+            // Now save an entry for WHERE clause processing.
+            std::string alias = t.getAlias();
+            if (alias.empty()) {
+                // For now, only accept aliased tablerefs (should have been done earlier)
+                throw qana::AnalysisBug("Unexpected unaliased table reference");
+            }
+            std::vector<std::string> pCols = partParam.partitionCols();
+            RestrictorEntry se(alias, StringPair(pCols[0], pCols[1]), pCols[2]);
+            _chunkedTables.push_back(se);
         }
-        // Now save an entry for WHERE clause processing.
-        std::string alias = t.getAlias();
-        if (alias.empty()) {
-            // For now, only accept aliased tablerefs (should have
-            // been done earlier)
-            throw qana::AnalysisBug("Unexpected unaliased table reference");
-        }
-        std::vector<std::string> pCols = partParam.partitionCols();
-        RestrictorEntry se(alias, StringPair(pCols[0], pCols[1]), pCols[2]);
-        _chunkedTables.push_back(se);
         for (auto const& joinRef : t.getJoins()) {
             (*this)(joinRef->getRight());
         }

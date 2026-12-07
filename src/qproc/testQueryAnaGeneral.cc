@@ -215,6 +215,25 @@ BOOST_AUTO_TEST_CASE(RestrictorWithOr) {
                       "AND (`o`.`objectIdObjTest`=1 OR `o`.`objectIdObjTest`=2)");
 }
 
+BOOST_AUTO_TEST_CASE(RestrictorJoinedToUnpartitionedTable) {
+    // Chunked table joined to an unpartitioned table that is first in the FROM-list.
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST", {{"Filter", {"filterId"}}, {"Source", {"filterId", "sourceIdSourceTest"}}}}}));
+    auto qs = queryAnaHelper.buildQuerySession(
+            qsTest,
+            "SELECT s.sourceIdSourceTest FROM Filter f JOIN Source s ON s.filterId = f.filterId "
+            "WHERE qserv_areaspec_box(0,0,1,1)");
+    BOOST_REQUIRE_MESSAGE(qs->getError().empty(), qs->getError());
+    auto const ctx = qs->dbgGetContext();
+    BOOST_REQUIRE(ctx->areaRestrictors);
+    BOOST_CHECK_EQUAL(ctx->areaRestrictors->size(), 1U);
+    BOOST_CHECK_EQUAL(queryAnaHelper.buildFirstParallelQuery(false),
+                      "SELECT `s`.`sourceIdSourceTest` AS `s.sourceIdSourceTest` "
+                      "FROM `LSST`.`Filter` AS `f` JOIN `LSST`.`Source_100` AS `s` "
+                      "ON `s`.`filterId`=`f`.`filterId` WHERE "
+                      "scisql_s2PtInBox(`s`.`raObjectTest`,`s`.`declObjectTest`,0,0,1,1)=1");
+}
+
 BOOST_AUTO_TEST_CASE(RestrictorNeighborCount) {
     std::string stmt =
             "select count(*) from Object as o1, Object as o2 "
