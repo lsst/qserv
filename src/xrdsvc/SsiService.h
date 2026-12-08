@@ -26,6 +26,7 @@
 
 // System headers
 #include <memory>
+#include <thread>
 
 // Third-party headers
 #include "XrdSsi/XrdSsiResource.hh"
@@ -71,6 +72,14 @@ private:
 
     /// The HTTP server processing worker management requests.
     std::shared_ptr<HttpSvc> _controlHttpSvc;
+
+    /**
+     * This method is run by a dedicated thread to keep periodically updating worker's info
+     * in the Replication System's Registry.
+     */
+    void _registryUpdateLoop();
+
+    std::thread _registryUpdateThread;
 };
 
 }  // namespace lsst::qserv::xrdsvc
