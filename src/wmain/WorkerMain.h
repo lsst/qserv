@@ -66,7 +66,12 @@ public:
 private:
     WorkerMain();
 
+    /**
+     * This method is run by a dedicated thread to keep periodically updating worker's info
+     * in the Replication System's Registry.
+     */
     void _registryUpdateLoop();
+
     std::thread _registryUpdateThread;
 
     /// Weak pointer to allow global access without complicating lifetime issues.

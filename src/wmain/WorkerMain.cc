@@ -37,19 +37,21 @@
 #include <unistd.h>
 #include <vector>
 
-// Third-party headers
-#include <nlohmann/json.hpp>
+// Third party headers
+#include "boost/asio.hpp"
+#include "nlohmann/json.hpp"
 
 // LSST headers
 #include "lsst/log/Log.h"
 
 // Qserv headers
-#include "http/Client.h"
+#include "http/AsyncReq.h"
 #include "http/MetaModule.h"
 #include "http/Method.h"
 #include "mysql/MySqlConfig.h"
 #include "mysql/MySqlConnection.h"
 #include "qhttp/Server.h"
+#include "qhttp/Status.h"
 #include "sql/SqlConnection.h"
 #include "sql/SqlConnectionFactory.h"
 #include "util/common.h"
@@ -68,6 +70,7 @@
 #include "wsched/ScanScheduler.h"
 #include "wcomms/HttpSvc.h"
 
+namespace asio = boost::asio;
 using namespace lsst::qserv;
 using namespace nlohmann;
 using namespace std;
@@ -245,46 +248,82 @@ WorkerMain::~WorkerMain() {
     _registryUpdateThread.join();
 }
 
-/**
- * This function will keep periodically updating worker's info in the Replication
- * System's Registry.
- * @param id The unique identifier of a worker to be registered.
- * @note The thread will terminate the process if the registraton request to the Registry
- * was explicitly denied by the service. This means the application may be misconfigured.
- * Transient communication errors when attempting to connect or send requests to
- * the Registry will be posted into the log stream and ignored.
- */
 void WorkerMain::_registryUpdateLoop() {
-    string const id = _foreman->chunkInventory()->id();
+    // Initialize and start BOOST ASIO service & thread. Wait before the service thread is fully
+    // started to avoid a possible race condition in using the io_service object by http::AsyncReq.
+    // Note that in Boost ASIO the io_service must have at least one work object to prevent it
+    // from exiting immediately.
+    asio::io_service ioService;
+    atomic<bool> serviceThreadStarted{false};
+    thread serviceThread([&ioService, &serviceThreadStarted]() {
+        asio::io_service::work work(ioService);
+        serviceThreadStarted.store(true, std::memory_order_release);
+        serviceThreadStarted.notify_one();
+        ioService.run();
+    });
+    serviceThreadStarted.wait(false, std::memory_order_acquire);
+
     auto const workerConfig = wconfig::WorkerConfig::instance();
-    auto const method = http::Method::POST;
+    auto const httpMethod = http::Method::POST;
     string const url = "http://" + workerConfig->replicationRegistryHost() + ":" +
                        to_string(workerConfig->replicationRegistryPort()) + "/qserv-worker";
-    vector<string> const headers = {"Content-Type: application/json"};
-    string const hostFqdn = util::get_current_host_fqdn_wait(600);
-    json const request = json::object({{"version", http::MetaModule::version},
-                                       {"instance_id", workerConfig->replicationInstanceId()},
-                                       {"auth_key", workerConfig->replicationAuthKey()},
-                                       {"worker",
-                                        {{"name", id},
-                                         {"management-port", workerConfig->replicationHttpPort()},
-                                         {"data-port", _foreman->httpPort()},
-                                         {"host-name", hostFqdn}}}});
+    unordered_map<string, string> const headers = {{"Content-Type", "application/json"}};
     string const requestContext =
-            "WorkerMain: '" + http::method2string(method) + "' request to '" + url + "'";
-    http::Client client(method, url, request.dump(), headers);
+            "WorkerMain::_registryUpdateLoop: " + http::method2string(httpMethod) + " " + url;
+
+    // The same timeout applies to all registry-related operations.
+    unsigned int const heartbeatIvalSec = max(1U, workerConfig->replicationRegistryHearbeatIvalSec());
+
+    // The FQDN is cached after it is successfully determined.
+    string hostFqdnCache;
+
     while (!_terminate) {
         try {
-            json const response = client.readAsJson();
-            if (0 == response.at("success").get<int>()) {
-                string const error = response.at("error").get<string>();
-                LOGS(_log, LOG_LVL_WARN, requestContext + " was denied, error: '" + error + "'.");
+            // The request is sent to the replication registry only after the worker's FQDN is determined.
+            if (hostFqdnCache.empty()) {
+                hostFqdnCache = util::get_current_host_fqdn_wait(heartbeatIvalSec);
+            }
+            if (hostFqdnCache.empty()) {
+                LOGS(_log, LOG_LVL_WARN, requestContext + " failed, could not determine host FQDN.");
+            } else {
+                json const request = json::object({{"version", http::MetaModule::version},
+                                                   {"instance_id", workerConfig->replicationInstanceId()},
+                                                   {"auth_key", workerConfig->replicationAuthKey()},
+                                                   {"worker",
+                                                    {{"name", _foreman->chunkInventory()->id()},
+                                                     {"management-port", workerConfig->replicationHttpPort()},
+                                                     {"data-port", _foreman->httpPort()},
+                                                     {"host-name", hostFqdnCache}}}});
+                auto const client =
+                        http::AsyncReq::create(ioService, nullptr, httpMethod, url, request.dump(), headers);
+                client->setExpirationIval(heartbeatIvalSec);
+                client->start();
+                client->wait();
+                if (client->state() != http::AsyncReq::State::FINISHED) {
+                    LOGS(_log, LOG_LVL_WARN,
+                         requestContext + " failed, client did not finish, request's state: " +
+                                 http::AsyncReq::state2str(client->state()));
+                } else if (client->responseCode() != qhttp::Status::STATUS_OK) {
+                    LOGS(_log, LOG_LVL_WARN,
+                         requestContext + " failed, response code: " +
+                                 to_string(static_cast<int>(client->responseCode())));
+                } else {
+                    json const response = json::parse(client->responseBody());
+                    if (0 == response.at("success").get<int>()) {
+                        string const error = response.at("error").get<string>();
+                        LOGS(_log, LOG_LVL_WARN, requestContext + " was denied, error: '" + error + "'.");
+                    }
+                }
             }
         } catch (exception const& ex) {
             LOGS(_log, LOG_LVL_WARN, requestContext + " failed, ex: " + ex.what());
         }
-        this_thread::sleep_for(chrono::seconds(max(1U, workerConfig->replicationRegistryHearbeatIvalSec())));
+        this_thread::sleep_for(chrono::seconds(heartbeatIvalSec));
     }
+
+    // Shutdown BOOST ASIO service & thread.
+    ioService.stop();
+    serviceThread.join();
 }
 
 }  // namespace lsst::qserv::wmain
