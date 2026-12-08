@@ -36,6 +36,7 @@
 // Qserv headers
 #include "ccontrol/UserQuery.h"
 #include "ccontrol/UserQueryFactory.h"
+#include "czar/CzarDatabaseChunks.h"  //&&& may not need
 #include "czar/SubmitResult.h"
 #include "global/clock_defs.h"
 #include "global/intTypes.h"
@@ -191,6 +192,14 @@ public:
     /// issue, but may be they have been happening and it would be useful to know.
     void incrCommErrCount(std::string const& type, std::string const& worker, std::string const& note);
 
+    /** &&& doc
+     *
+     */
+    void updateDatabaseChunks(bool forceUpdate = false);
+
+    /// Return a pointer to the object that keeps track of which chunks are on which workers.
+    std::shared_ptr<CzarDatabaseChunks> getCzarDatabaseChunks() const { return _czarDatabaseChunksPtr; }
+
     /// Startup time of czar, sent to workers so they can detect that the czar was
     /// was restarted when this value changes.
     static uint64_t const czarStartupTime;
@@ -305,6 +314,14 @@ private:
     TIMEPOINT _latestFamilyUpdate;
     /// If more than this time has past, check the family map.
     std::chrono::seconds _familyMapMaxUpdateWait{600};
+
+    std::shared_ptr<CzarDatabaseChunks>
+            _czarDatabaseChunksPtr;  ///< The chunks for each database, used to determine which workers have
+                                     ///< which chunks.
+    VMUTEX _czarDatabaseChunksMtx;   //&&& del?
+
+    /// The last time the active worker map was updated.
+    TIMEPOINT _latestActiveWorkerMapUpdate;
 };
 
 }  // namespace lsst::qserv::czar

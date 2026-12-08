@@ -88,6 +88,11 @@ public:
     /// `deleteWorkerResults` is true.
     void endUserQueryOnWorkers(QueryId qId, bool deleteWorkerResults);
 
+    TIMEPOINT getLatestMapUpdate() const {
+        VLOCK(lck, _cmapMtx);
+        return _latestMapUpdate;
+    }
+
 private:
     CzarRegistry() = delete;
     CzarRegistry(std::shared_ptr<cconfig::CzarConfig> const& czarConfig,
@@ -120,7 +125,7 @@ private:
     protojson::WorkerContactInfo::WCMapPtr _contactMap;
     TIMEPOINT _latestMapUpdate;  ///< The last time the _contactMap was updated, unrelated to
                                  ///< WorkerContactInfo update.
-    mutable MUTEX _cmapMtx;      /// Protects _contactMap, _latestUpdate
+    mutable VMUTEX _cmapMtx;     /// Protects _contactMap, _latestMapUpdate
 
     /// Map for tracking worker aliveness, it has its own internal mutex.
     std::shared_ptr<ActiveWorkerMap> const _activeWorkerMap;

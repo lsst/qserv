@@ -87,6 +87,14 @@ private:
 
     /// Return what this czar believes is the current status of the workers.
     nlohmann::json _handleActiveWorkerStatus(std::string const& func);
+
+    /// Return where this czar expects to find the chunks on the workers.
+    nlohmann::json _czarChunksMap();
+    nlohmann::json _handleCzarChunksMap(std::string const& func);
+
+    /// Return chunkids for chunks that the czar cannot locate.
+    nlohmann::json _czarChunksMissing();
+    nlohmann::json _handleCzarChunksMissing(std::string const& func);
 };
 
 }  // namespace lsst::qserv::czar

@@ -71,7 +71,7 @@ CzarRegistry::~CzarRegistry() {
 }
 
 protojson::WorkerContactInfo::WCMapPtr CzarRegistry::getWorkerContactMap() const {
-    lock_guard lockG(_cmapMtx);
+    VLOCK(lockG, _cmapMtx);
     return _contactMap;
 }
 
@@ -138,7 +138,7 @@ void CzarRegistry::_registryWorkerInfoLoop() {
                     auto czInfo = protojson::CzarContactInfo::create(_czarConfig->name(), _czarConfig->id(),
                                                                      _czarConfig->replicationHttpPort(), fqdn,
                                                                      czarStartTime);
-                    lock_guard lck(_cmapMtx);
+                    VLOCK(lck, _cmapMtx);
                     if (wMap != nullptr) {
                         _contactMap = wMap;
                         _latestMapUpdate = CLOCK::now();
@@ -207,7 +207,7 @@ protojson::WorkerContactInfo::WCMapPtr CzarRegistry::waitForWorkerContactMap() c
     protojson::WorkerContactInfo::WCMapPtr contMap = nullptr;
     while (contMap == nullptr) {
         {
-            lock_guard lockG(_cmapMtx);
+            VLOCK(lockG, _cmapMtx);
             contMap = _contactMap;
         }
         if (contMap == nullptr) {

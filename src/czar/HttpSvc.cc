@@ -122,6 +122,17 @@ uint16_t HttpSvc::start() {
               [self](shared_ptr<qhttp::Request> const& req, shared_ptr<qhttp::Response> const& resp) {
                   HttpCzarWorkerModule::process(::serviceName, req, resp, "ACTIVEWORKER-STATUS");
               }}});
+    _httpServerPtr->addHandlers(
+            {{"POST", "/czar-chunks-map",
+              [self](shared_ptr<qhttp::Request> const& req, shared_ptr<qhttp::Response> const& resp) {
+                  HttpCzarWorkerModule::process(::serviceName, req, resp, "CZAR-CHUNKS-MAP");
+              }}});
+    _httpServerPtr->addHandlers(
+            {{"POST", "/czar-chunks-missing",
+              [self](shared_ptr<qhttp::Request> const& req, shared_ptr<qhttp::Response> const& resp) {
+                  HttpCzarWorkerModule::process(::serviceName, req, resp, "CZAR-CHUNKS-MISSING");
+              }}});
+
     _httpServerPtr->start();
 
     // Initialize the I/O context and start the service threads. At this point

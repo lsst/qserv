@@ -29,6 +29,7 @@
 // Qserv headers
 #include "cconfig/CzarConfig.h"
 #include "czar/Czar.h"
+#include "czar/CzarDatabaseChunks.h"
 #include "protojson/PwHideJson.h"
 #include "protojson/ResponseMsg.h"
 #include "protojson/UberJobErrorMsg.h"
@@ -77,6 +78,10 @@ json HttpCzarWorkerModule::executeImpl(string const& subModuleName) {
         return _workerCzarComIssue();
     } else if (subModuleName == "ACTIVEWORKER-STATUS") {
         return _activeWorkerStatus();
+    } else if (subModuleName == "CZAR-CHUNKS-MAP") {
+        return _czarChunksMap();  //&&&czar::Czar::getCzar()->getDatabaseChunksMapJson();
+    } else if (subModuleName == "CZAR-CHUNKS-MISSING") {
+        return _czarChunksMissing();  //&&&czar::Czar::getCzar()->getMissingFamilyChunksJson();
     }
     throw invalid_argument(context() + func + " unsupported sub-module");
 }
@@ -106,6 +111,20 @@ json HttpCzarWorkerModule::_activeWorkerStatus() {
     debug(__func__);
     checkApiVersion(__func__, 63);
     auto ret = _handleActiveWorkerStatus(__func__);
+    return ret;
+}
+
+json HttpCzarWorkerModule::_czarChunksMap() {
+    debug(__func__);
+    checkApiVersion(__func__, 63);
+    auto ret = _handleCzarChunksMap(__func__);
+    return ret;
+}
+
+json HttpCzarWorkerModule::_czarChunksMissing() {
+    debug(__func__);
+    checkApiVersion(__func__, 63);
+    auto ret = _handleCzarChunksMissing(__func__);
     return ret;
 }
 
@@ -157,6 +176,30 @@ json HttpCzarWorkerModule::_handleActiveWorkerStatus(string const& func) {
     json resp;
     if (awMap != nullptr) {
         resp = awMap->toJson();
+    }
+    return resp;
+}
+
+json HttpCzarWorkerModule::_handleCzarChunksMap(string const& func) {
+    string const fName = "HttpCzarWorkerModule::_handleCzarChunksMap";
+    LOGS(_log, LOG_LVL_DEBUG, fName << " start");
+
+    auto dbChunks = czar::Czar::getCzar()->getCzarDatabaseChunks();
+    json resp;
+    if (dbChunks != nullptr) {
+        resp = dbChunks->databaseChunkMapToJson();
+    }
+    return resp;
+}
+
+json HttpCzarWorkerModule::_handleCzarChunksMissing(string const& func) {
+    string const fName = "HttpCzarWorkerModule::_handleCzarChunksMissing";
+    LOGS(_log, LOG_LVL_DEBUG, fName << " start");
+
+    auto dbChunks = czar::Czar::getCzar()->getCzarDatabaseChunks();
+    json resp;
+    if (dbChunks != nullptr) {
+        resp = dbChunks->missingToJson();
     }
     return resp;
 }

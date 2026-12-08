@@ -117,6 +117,8 @@ public:
     static void verify(std::shared_ptr<FamilyMapType> const& familyMap);
 
 private:
+    friend class CzarDatabaseChunksTestAccess;
+
     /// Try to `_read` values for maps from `qmeta`.
     CzarFamilyMap(std::shared_ptr<qmeta::QMeta> const& qmeta);
 

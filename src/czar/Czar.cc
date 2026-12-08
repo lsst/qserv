@@ -116,7 +116,11 @@ void Czar::_monitor() {
             familyMapUpdated = familyMapRead(TIMEPOINT(chrono::seconds(0)));
         }
 
+        // Try to assign any unassigned jobs to new UberJobs.
         _assignJobsToUberJobs();
+
+        // Check that all chunks are available and put problem chunks in lists.
+        updateDatabaseChunks();
 
         // To prevent anything from slipping through the cracks:
         // Workers will keep trying to transmit results until they think the czar is dead.
@@ -130,31 +134,47 @@ void Czar::_monitor() {
 
 bool Czar::familyMapRead(TIMEPOINT const requestTime) {
     string const funcN("Czar::FamilyMapRead");
+    LOGS(_log, LOG_LVL_WARN, funcN << "&&& a");
     bool mapWasUpdated = false;
     LOGS(_log, LOG_LVL_DEBUG, funcN << " start0");
     // Only one thread at a time should do this.
     lock_guard familyUpdateLock(_latestFamilyUpdateMtx);
+    LOGS(_log, LOG_LVL_WARN, funcN << "&&& b");
     if (requestTime >= _latestFamilyUpdate || CLOCK::now() - _latestFamilyUpdate > _familyMapMaxUpdateWait) {
         /// Check database for changes in worker chunk assignments and aliveness
+        LOGS(_log, LOG_LVL_WARN, funcN << "&&& c");
         try {
             auto familyUpdateStart = CLOCK::now();
-            _czarFamilyMap->read();
-            _latestFamilyUpdate = familyUpdateStart;
-            mapWasUpdated = true;
+            LOGS(_log, LOG_LVL_WARN, funcN << "&&& d");
+            if (_czarFamilyMap->read()) {
+                LOGS(_log, LOG_LVL_WARN, funcN << "&&& d1");
+                // Only do this if there were no problems reading the map.
+                _latestFamilyUpdate = familyUpdateStart;
+                mapWasUpdated = true;
+            }
+            LOGS(_log, LOG_LVL_WARN, funcN << "&&& e");
             //  A fresh family map may allow some unassigned jobs to be assigned to UberJobs.
             _assignJobsToUberJobs();
+            LOGS(_log, LOG_LVL_WARN, funcN << "&&& f");
         } catch (ChunkMapException const& cmex) {
             // There are probably chunks that don't exist on any alive worker,
             // continue on in hopes that workers will show up with the missing chunks
             // later.
             LOGS(_log, LOG_LVL_ERROR, funcN << " family map read problems " << cmex.what());
+            LOGS(_log, LOG_LVL_WARN, funcN << "&&& f1");
         }
     } else {
+        LOGS(_log, LOG_LVL_WARN, funcN << "&&& g");
         LOGS(_log, LOG_LVL_DEBUG,
              funcN << " family map read already completed since request time "
                    << util::TimeUtils::timePointToDateTimeString(requestTime, true) << " latestFamilyUpdate="
                    << util::TimeUtils::timePointToDateTimeString(_latestFamilyUpdate, true));
     }
+
+    LOGS(_log, LOG_LVL_WARN, funcN << "&&& h");
+    updateDatabaseChunks(mapWasUpdated);  // force update if family map was updated.
+    LOGS(_log, LOG_LVL_WARN, funcN << "&&& end");
+
     // To prevent anything from slipping through the cracks:
     // Workers will keep trying to transmit results until they think the czar is dead.
     // If a worker thinks the czar died, it will cancel all related jobs that it has,
@@ -163,6 +183,22 @@ bool Czar::familyMapRead(TIMEPOINT const requestTime) {
     // czar gave it. Upon getting this message from a worker, this czar will reassign
     // everything it had sent to that worker.
     return mapWasUpdated;
+}
+
+void Czar::updateDatabaseChunks(bool forceUpdate) {
+    LOGS(_log, LOG_LVL_WARN, "&&& Czar::updateDatabaseChunks forceUpdate=" << forceUpdate);
+    TIMEPOINT const latestActiveWorkerMapUpdate = _czarRegistry->getLatestMapUpdate();
+    LOGS(_log, LOG_LVL_WARN, "&&& Czar::updateDatabaseChunks b");
+    if (forceUpdate || latestActiveWorkerMapUpdate > _latestActiveWorkerMapUpdate) {
+        LOGS(_log, LOG_LVL_WARN, "&&& Czar::updateDatabaseChunks c");
+        //&&&auto const czarDbChunks = getCzarDatabaseChunks();
+        LOGS(_log, LOG_LVL_WARN, "&&& Czar::updateDatabaseChunks d");
+        if (_czarDatabaseChunksPtr != nullptr) {
+            LOGS(_log, LOG_LVL_WARN, "&&& Czar::updateDatabaseChunks e");
+            _czarDatabaseChunksPtr->update(_czarFamilyMap, _activeWorkerMap);
+        }
+    }
+    LOGS(_log, LOG_LVL_WARN, "&&& Czar::updateDatabaseChunks end");
 }
 
 void Czar::_assignJobsToUberJobs() {
@@ -213,6 +249,11 @@ Czar::Czar(string const& configFilePath, string const& czarName)
 
     // This should to done first as it adds logging context for new threads
     _uqFactory.reset(new ccontrol::UserQueryFactory(databaseModels, _czarName));
+
+    auto const uQSResources = _uqFactory->userQuerySharedResources();
+    //&&& should _activeWorkerMap be added to this constructor?
+    _czarDatabaseChunksPtr =
+            CzarDatabaseChunks::Ptr(new CzarDatabaseChunks(uQSResources->css, uQSResources->secondaryIndex));
 
     // NOTE: This steps should be done after constructing the query factory where
     //       the name of the Czar gets translated into a numeric identifier.

@@ -24,6 +24,7 @@
 #include <string>
 #include <tuple>
 #include <unistd.h>
+#include <vector>
 
 // Third-party headers
 #include "boost/asio.hpp"
@@ -37,11 +38,29 @@
 #include "lsst/log/Log.h"
 
 // Qserv headers
-#include "qmeta/QMeta.h"
+#include "czar/ActiveWorker.h"
+#include "czar/CzarDatabaseChunks.h"
 #include "czar/CzarFamilyMap.h"
+#include "css/CssAccess.h"
+#include "qmeta/QMeta.h"
+#include "qproc/SecondaryIndex.h"
 
 namespace test = boost::test_tools;
 using namespace lsst::qserv;
+
+namespace lsst::qserv::czar {
+
+class CzarDatabaseChunksTestAccess {
+public:
+    static void setFamilyMaps(CzarFamilyMap::Ptr const& familyMap,
+                              std::shared_ptr<CzarFamilyMap::FamilyMapType> const& maps) {
+        familyMap->_familyMap = maps;
+    }
+
+    static void setWorkerState(ActiveWorker& worker, ActiveWorker::State state) { worker._state = state; }
+};
+
+}  // namespace lsst::qserv::czar
 
 namespace {
 LOG_LOGGER _log = LOG_GET("lsst.qserv.czar.testCzar");
@@ -200,6 +219,149 @@ BOOST_AUTO_TEST_CASE(CzarChunkMap) {
     auto familyMap2 = czFamMap.makeNewMaps(qChunkMap2, true);
     czar::CzarFamilyMap::verify(familyMap2);  // Throws on failure.
     LOGS(_log, LOG_LVL_DEBUG, "CzarFamilyMap test 2 passed");
+}
+
+BOOST_AUTO_TEST_CASE(CzarDatabaseChunks) {
+    nlohmann::json cssData = {{"/css_meta/version", "1"},
+                              {"/DBS", ""},
+                              {"/DBS/dbA", "READY"},
+                              {"/DBS/dbA/partitioningId", "0000000001"},
+                              {"/DBS/dbA/TABLES", ""},
+                              {"/DBS/dbB", "DO_NOT_USE"},
+                              {"/PARTITIONING", ""},
+                              {"/PARTITIONING/_0000000001", ""},
+                              {"/PARTITIONING/_0000000001/nStripes", "1"},
+                              {"/PARTITIONING/_0000000001/nSubStripes", "1"},
+                              {"/PARTITIONING/_0000000001/overlap", "0.0"}};
+    auto addTableWithChunks = [&cssData](std::string const& tableName, std::vector<int> const& chunkIds,
+                                         std::string const& status) {
+        std::string const tablePath = "/DBS/dbA/TABLES/" + tableName;
+        cssData[tablePath] = status;
+        cssData[tablePath + "/CHUNKS"] = "";
+        for (auto const chunkId : chunkIds) {
+            std::string const chunkPath = tablePath + "/CHUNKS/" + std::to_string(chunkId);
+            cssData[chunkPath] = "";
+            cssData[chunkPath + "/REPLICAS"] = "";
+            cssData[chunkPath + "/REPLICAS/replica1"] = "";
+        }
+    };
+    addTableWithChunks("tableA", {4, 11}, "READY");
+    addTableWithChunks("tableB", {11, 16}, "READY");
+    addTableWithChunks("pendingTable", {99}, "PENDING_CREATE:123");
+    auto css = css::CssAccess::createFromData(cssData.dump());
+
+    auto secondaryIndex = std::make_shared<qproc::SecondaryIndex>();
+    auto const beforeConstruction = millisecSinceEpoch(CLOCK::now());
+    czar::CzarDatabaseChunks databaseChunks(css, secondaryIndex);
+    auto const afterConstruction = millisecSinceEpoch(CLOCK::now());
+    auto const result = databaseChunks.getDatabaseChunks();
+
+    BOOST_REQUIRE_EQUAL(result->size(), 2U);
+    BOOST_REQUIRE_EQUAL(result->at("dbA").size(), 1U);
+    BOOST_CHECK_EQUAL(result->at("dbA")[0], 0);
+    BOOST_CHECK(result->at("dbB").empty());
+
+    auto const snapshot = databaseChunks.databaseChunkMapToJson();
+    nlohmann::json const expectedMap = {{"dbA", {0}}, {"dbB", nlohmann::json::array()}};
+    BOOST_REQUIRE_EQUAL(snapshot.size(), 2U);
+    BOOST_CHECK(snapshot.at("databaseChunkMap") == expectedMap);
+    auto const updateTime = snapshot.at("lastChunkMapUpdate").get<uint64_t>();
+    BOOST_CHECK_GE(updateTime, beforeConstruction);
+    BOOST_CHECK_LE(updateTime, afterConstruction);
+
+    auto const initialMissing = databaseChunks.missingToJson();
+    BOOST_REQUIRE_EQUAL(initialMissing.size(), 3U);
+    BOOST_CHECK(initialMissing.at("missingFamilyChunks") == nlohmann::json::array());
+    BOOST_CHECK(initialMissing.at("unavailableChunks") == nlohmann::json::array());
+    BOOST_CHECK_EQUAL(initialMissing.at("lastAvailabilityUpdate").get<uint64_t>(), 0U);
+
+    (*result)["dbMissing"] = {4};
+    auto const modifiedSnapshot = databaseChunks.databaseChunkMapToJson();
+    BOOST_CHECK(modifiedSnapshot.at("databaseChunkMap").at("dbMissing") == nlohmann::json::array({4}));
+    BOOST_CHECK(snapshot.at("databaseChunkMap") == expectedMap);
+    auto const familyMap = std::make_shared<czar::CzarFamilyMap>(
+            std::make_shared<czar::CzarFamilyMap::DbNameToFamilyNameType>());
+    auto const activeWorkers = std::make_shared<czar::ActiveWorkerMap>();
+    auto const beforeAvailabilityCheck = millisecSinceEpoch(CLOCK::now());
+    databaseChunks.checkAvailability(familyMap, activeWorkers);
+    auto const afterAvailabilityCheck = millisecSinceEpoch(CLOCK::now());
+    czar::CzarDatabaseChunks::DatabaseChunkSet const allChunks = {{"dbA", 0}, {"dbMissing", 4}};
+    BOOST_CHECK(*databaseChunks.getMissingFamilyChunks() == allChunks);
+    BOOST_CHECK(*databaseChunks.getUnavailableChunks() == allChunks);
+    auto const missingSnapshot = databaseChunks.missingToJson();
+    auto const allChunksJson = nlohmann::json::array(
+            {nlohmann::json::array({"dbA", 0}), nlohmann::json::array({"dbMissing", 4})});
+    BOOST_CHECK(missingSnapshot.at("missingFamilyChunks") == allChunksJson);
+    BOOST_CHECK(missingSnapshot.at("unavailableChunks") == allChunksJson);
+    auto const availabilityTime = missingSnapshot.at("lastAvailabilityUpdate").get<uint64_t>();
+    BOOST_CHECK_GE(availabilityTime, beforeAvailabilityCheck);
+    BOOST_CHECK_LE(availabilityTime, afterAvailabilityCheck);
+
+    qmeta::QMetaChunkMap qChunkMap;
+    insertIntoQChunkMap(qChunkMap, "worker1", "dbA", "tableA", 0, 1);
+    insertIntoQChunkMap(qChunkMap, "worker2", "dbA", "tableA", 0, 1);
+    auto maps = familyMap->makeNewMaps(qChunkMap, false);
+    czar::CzarDatabaseChunksTestAccess::setFamilyMaps(familyMap, maps);
+    databaseChunks.checkAvailability(familyMap, activeWorkers);
+    czar::CzarDatabaseChunks::DatabaseChunkSet const missingChunks = {{"dbMissing", 4}};
+    BOOST_CHECK(*databaseChunks.getMissingFamilyChunks() == missingChunks);
+    BOOST_CHECK(*databaseChunks.getUnavailableChunks() == allChunks);
+    auto const partialMissing = databaseChunks.missingToJson();
+    BOOST_CHECK(partialMissing.at("missingFamilyChunks") ==
+                nlohmann::json::array({nlohmann::json::array({"dbMissing", 4})}));
+    BOOST_CHECK(partialMissing.at("unavailableChunks") == allChunksJson);
+    BOOST_CHECK(missingSnapshot.at("missingFamilyChunks") == allChunksJson);
+
+    auto czInfo = protojson::CzarContactInfo::create("czar", 1, 2022, "localhost", 0);
+    protojson::AuthContext authContext("instance", "auth");
+    protojson::WorkerContactInfo::WCMap workerContacts = {
+            {"worker1",
+             protojson::WorkerContactInfo::create("worker1", "host1", "host1", 25010, CLOCK::now())},
+            {"worker2",
+             protojson::WorkerContactInfo::create("worker2", "host2", "host2", 25010, CLOCK::now())}};
+    activeWorkers->updateMap(workerContacts, czInfo, authContext);
+    auto worker1 = activeWorkers->getActiveWorker("worker1");
+    auto worker2 = activeWorkers->getActiveWorker("worker2");
+
+    databaseChunks.checkAvailability(familyMap, activeWorkers);
+    BOOST_CHECK(*databaseChunks.getMissingFamilyChunks() == missingChunks);
+    BOOST_CHECK(*databaseChunks.getUnavailableChunks() == allChunks);
+
+    czar::CzarDatabaseChunksTestAccess::setWorkerState(*worker1, czar::ActiveWorker::DEAD);
+    czar::CzarDatabaseChunksTestAccess::setWorkerState(*worker2, czar::ActiveWorker::ALIVE);
+    databaseChunks.checkAvailability(familyMap, activeWorkers);
+    BOOST_CHECK(*databaseChunks.getMissingFamilyChunks() == missingChunks);
+    BOOST_CHECK(*databaseChunks.getUnavailableChunks() == missingChunks);
+
+    czar::CzarDatabaseChunksTestAccess::setWorkerState(*worker1, czar::ActiveWorker::ALIVE);
+    czar::CzarDatabaseChunksTestAccess::setWorkerState(*worker2, czar::ActiveWorker::DEAD);
+    databaseChunks.checkAvailability(familyMap, activeWorkers);
+    BOOST_CHECK(*databaseChunks.getUnavailableChunks() == missingChunks);
+
+    insertIntoQChunkMap(qChunkMap, "worker1", "dbMissing", "tableA", 4, 1);
+    czar::CzarDatabaseChunksTestAccess::setFamilyMaps(familyMap, familyMap->makeNewMaps(qChunkMap, false));
+    czar::CzarDatabaseChunksTestAccess::setWorkerState(*worker2, czar::ActiveWorker::ALIVE);
+    databaseChunks.checkAvailability(familyMap, activeWorkers);
+    BOOST_CHECK(databaseChunks.getMissingFamilyChunks()->empty());
+    BOOST_CHECK(databaseChunks.getUnavailableChunks()->empty());
+    auto const noMissing = databaseChunks.missingToJson();
+    BOOST_CHECK(noMissing.at("missingFamilyChunks") == nlohmann::json::array());
+    BOOST_CHECK(noMissing.at("unavailableChunks") == nlohmann::json::array());
+
+    czar::CzarDatabaseChunksTestAccess::setWorkerState(*worker1, czar::ActiveWorker::QUESTIONABLE);
+    czar::CzarDatabaseChunksTestAccess::setWorkerState(*worker2, czar::ActiveWorker::DEAD);
+    databaseChunks.checkAvailability(familyMap, activeWorkers);
+    BOOST_CHECK(*databaseChunks.getUnavailableChunks() == allChunks);
+
+    auto const beforeUpdate = millisecSinceEpoch(CLOCK::now());
+    databaseChunks.update();
+    auto const afterUpdate = millisecSinceEpoch(CLOCK::now());
+    BOOST_CHECK(databaseChunks.getDatabaseChunks()->count("dbMissing") == 0U);
+    auto const updatedSnapshot = databaseChunks.databaseChunkMapToJson();
+    BOOST_CHECK(updatedSnapshot.at("databaseChunkMap") == expectedMap);
+    auto const updatedTime = updatedSnapshot.at("lastChunkMapUpdate").get<uint64_t>();
+    BOOST_CHECK_GE(updatedTime, beforeUpdate);
+    BOOST_CHECK_LE(updatedTime, afterUpdate);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

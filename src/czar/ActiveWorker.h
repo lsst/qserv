@@ -154,6 +154,8 @@ public:
     std::string dump() const;
 
 private:
+    friend class CzarDatabaseChunksTestAccess;
+
     ActiveWorker(protojson::WorkerContactInfo::Ptr const& wInfo,
                  protojson::CzarContactInfo::Ptr const& czInfo, protojson::AuthContext const& authContext_)
             : _wqsData(protojson::WorkerQueryStatusData::create(wInfo, czInfo, authContext_)) {

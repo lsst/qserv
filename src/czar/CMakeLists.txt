@@ -5,6 +5,7 @@ target_sources(czar PRIVATE
     ChttpModule.cc
     Czar.cc
     CzarChunkMap.cc
+    CzarDatabaseChunks.cc
     CzarFamilyMap.cc
     CzarRegistry.cc
     CzarThreads.cc
@@ -24,6 +25,7 @@ target_sources(czar PRIVATE
 
 target_link_libraries(czar PUBLIC
     cconfig
+    css
     http
     partition
     protojson
