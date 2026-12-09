@@ -22,9 +22,6 @@
 // Class header
 #include "replica/requests/http/HttpSqlGrantAccessRequest.h"
 
-// System headers
-#include <vector>
-
 // Qserv headers
 #include "replica/proto/Protocol.h"
 
@@ -32,7 +29,6 @@ using namespace std;
 
 namespace {
 bool const batchMode = false;
-vector<string> const hosts = {"localhost", "127.0.0.1"};
 uint64_t const unlimitedMaxRows = 0;
 }  // namespace
 
@@ -40,20 +36,21 @@ namespace lsst::qserv::replica {
 
 shared_ptr<HttpSqlGrantAccessRequest> HttpSqlGrantAccessRequest::createAndStart(
         shared_ptr<Controller> const& controller, string const& workerName, std::string const& database,
-        std::string const& user, CallbackType const& onFinish, int priority, bool keepTracking,
-        string const& jobId, unsigned int requestExpirationIvalSec) {
+        std::string const& user, vector<string> const& hosts, CallbackType const& onFinish, int priority,
+        bool keepTracking, string const& jobId, unsigned int requestExpirationIvalSec) {
     auto ptr = shared_ptr<HttpSqlGrantAccessRequest>(new HttpSqlGrantAccessRequest(
-            controller, workerName, database, user, onFinish, priority, keepTracking));
+            controller, workerName, database, user, hosts, onFinish, priority, keepTracking));
     ptr->start(jobId, requestExpirationIvalSec);
     return ptr;
 }
 
 HttpSqlGrantAccessRequest::HttpSqlGrantAccessRequest(shared_ptr<Controller> const& controller,
                                                      string const& workerName, std::string const& database,
-                                                     std::string const& user, CallbackType const& onFinish,
-                                                     int priority, bool keepTracking)
+                                                     std::string const& user, vector<string> const& hosts,
+                                                     CallbackType const& onFinish, int priority,
+                                                     bool keepTracking)
         : HttpSqlRequest(controller, "SQL_GRANT_ACCESS", protocol::SqlRequestType::GRANT_ACCESS, database,
-                         ::batchMode, {{"user", user}, {"hosts", ::hosts}}, workerName, ::unlimitedMaxRows,
+                         ::batchMode, {{"user", user}, {"hosts", hosts}}, workerName, ::unlimitedMaxRows,
                          priority, keepTracking),
           _onFinish(onFinish) {}
 

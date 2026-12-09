@@ -55,6 +55,7 @@
 #include "replica/jobs/SqlGrantAccessJob.h"
 #include "replica/jobs/SqlEnableDbJob.h"
 #include "replica/jobs/SqlRemoveTablePartitionsJob.h"
+#include "replica/jobs/SqlRevokeAccessJob.h"
 #include "replica/proto/Protocol.h"
 #include "replica/qserv/PostEventQservCzarMgtRequest.h"
 #include "replica/registry/Registry.h"
@@ -64,6 +65,7 @@
 #include "replica/services/ServiceProvider.h"
 #include "replica/util/ChunkedTable.h"
 #include "replica/util/ReplicaInfo.h"
+#include "util/String.h"
 
 // LSST headers
 #include "lsst/sphgeom/Chunker.h"
@@ -477,6 +479,8 @@ json HttpIngestModule::_deleteDatabase() {
 
     string error = ::jobCompletionErrorIfAny(deleteDbJob, "database deletion failed");
     if (!error.empty()) throw http::Error(__func__, error);
+
+    _revokeDatabaseAccess(database, allWorkers);
 
     // Remove database entry from the Config. This will also eliminate all
     // dependent metadata, such as replicas info
@@ -1034,11 +1038,17 @@ json HttpIngestModule::_getRegular() {
 void HttpIngestModule::_grantDatabaseAccess(DatabaseInfo const& database, bool allWorkers) const {
     debug(__func__);
 
-    string const noParentJobId;
     auto const config = controller()->serviceProvider()->config();
+    string const delimiter = ",";
+    bool const skipEmpty = true;
+    auto const hosts = util::String::split(config->get<string>("controller", "ingest-grant-access"),
+                                           delimiter, skipEmpty);
+    if (hosts.empty()) return;
+
+    string const noParentJobId;
     auto const job = SqlGrantAccessJob::create(
-            database.name, config->get<string>("database", "qserv-mysql-user"), allWorkers, controller(),
-            noParentJobId, nullptr, config->get<int>("controller", "ingest-priority-level"));
+            database.name, config->get<string>("database", "qserv-mysql-user"), hosts, allWorkers,
+            controller(), noParentJobId, nullptr, config->get<int>("controller", "ingest-priority-level"));
     job->start();
     logJobStartedEvent(SqlGrantAccessJob::typeName(), job, database.family);
     job->wait();
@@ -1046,6 +1056,30 @@ void HttpIngestModule::_grantDatabaseAccess(DatabaseInfo const& database, bool a
 
     string const error = ::jobCompletionErrorIfAny(job, "grant access to a database failed");
     if (!error.empty()) throw http::Error(__func__, error);
+}
+
+void HttpIngestModule::_revokeDatabaseAccess(DatabaseInfo const& database, bool allWorkers) const {
+    debug(__func__);
+
+    auto const config = controller()->serviceProvider()->config();
+    string const delimiter = ",";
+    bool const skipEmpty = true;
+    auto const hosts = util::String::split(config->get<string>("controller", "ingest-grant-access"),
+                                           delimiter, skipEmpty);
+    if (hosts.empty()) return;
+
+    string const noParentJobId;
+    auto const job = SqlRevokeAccessJob::create(
+            database.name, config->get<string>("database", "qserv-mysql-user"), hosts, allWorkers,
+            controller(), noParentJobId, nullptr, config->get<int>("controller", "ingest-priority-level"));
+    job->start();
+    logJobStartedEvent(SqlRevokeAccessJob::typeName(), job, database.family);
+    job->wait();
+    logJobFinishedEvent(SqlRevokeAccessJob::typeName(), job, database.family);
+
+    // This is a non-fatal error, so we only log a warning instead of throwing an exception.
+    string const error = ::jobCompletionErrorIfAny(job, "revoke access to a database failed");
+    if (!error.empty()) warn(__func__, error);
 }
 
 void HttpIngestModule::_enableDatabase(DatabaseInfo const& database, bool allWorkers) const {
