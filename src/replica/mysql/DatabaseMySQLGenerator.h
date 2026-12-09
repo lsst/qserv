@@ -1063,6 +1063,20 @@ public:
                val(host).str;
     }
 
+    /// @return REVOKE ... ON `<database>`.* ...
+    std::string revoke(std::string const& privileges, std::string const& database, std::string const& user,
+                       std::string const& host) const {
+        return "REVOKE " + privileges + " ON " + id(database, Sql::STAR).str + " FROM " + val(user).str +
+               "@" + val(host).str;
+    }
+
+    /// @return REVOKE ... ON `<database>`.`<table>` ...
+    std::string revoke(std::string const& privileges, std::string const& database, std::string const& table,
+                       std::string const& user, std::string const& host) const {
+        return "REVOKE " + privileges + " ON " + id(database, table).str + " FROM " + val(user).str + "@" +
+               val(host).str;
+    }
+
     /// @return SHOW WARNINGS
     std::string warnings() const { return "SHOW WARNINGS"; }
 

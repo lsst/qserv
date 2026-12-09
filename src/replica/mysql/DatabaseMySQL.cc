@@ -268,6 +268,9 @@ void Connection::_processLastError(string const& context, bool instantAutoReconn
         case ER_NO_REFERENCED_ROW_2:
             throw ER_NO_REFERENCED_ROW_2_(msg);
 
+        case ER_NONEXISTING_GRANT:
+            throw ER_NONEXISTING_GRANT_(msg);
+
         case ER_ABORTING_CONNECTION:
         case ER_NEW_ABORTING_CONNECTION:
         case ER_CONNECTION_ALREADY_EXISTS:  // MariaDB specific internal error
