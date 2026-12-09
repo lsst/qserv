@@ -27,6 +27,7 @@ target_sources(replica_requests PRIVATE
     http/HttpSqlQueryRequest.cc
     http/HttpSqlRemoveTablePartitionsRequest.cc
     http/HttpSqlRequest.cc
+    http/HttpSqlRevokeAccessRequest.cc
     http/HttpSqlRowStatsRequest.cc
     http/HttpStatusRequest.cc
     http/HttpStopRequest.cc

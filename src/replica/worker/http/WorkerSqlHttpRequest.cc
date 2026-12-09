@@ -132,6 +132,10 @@ WorkerSqlHttpRequest::WorkerSqlHttpRequest(shared_ptr<ServiceProvider> const& se
             _user = params.requiredString("user");
             _hosts = params.requiredStringVec("hosts");
             break;
+        case protocol::SqlRequestType::REVOKE_ACCESS:
+            _user = params.requiredString("user");
+            _hosts = params.requiredStringVec("hosts");
+            break;
         case protocol::SqlRequestType::TABLE_ROW_STATS:
             _tables = _getTables(params, _batchMode);
             break;
@@ -229,13 +233,27 @@ bool WorkerSqlHttpRequest::execute() {
             // requests should take this into account.
             h.conn->executeInOwnTransaction([&](decltype(h.conn) const& conn_) {
                 for (auto const& query : _queries(conn_)) {
-                    if (query.mutexName.empty()) {
-                        conn_->execute(query.query);
-                    } else {
-                        replica::Lock const lock(serviceProvider()->getNamedMutex(query.mutexName), CONTEXT);
-                        conn_->execute(query.query);
+                    try {
+                        if (query.mutexName.empty()) {
+                            conn_->execute(query.query);
+                        } else {
+                            replica::Lock const lock(serviceProvider()->getNamedMutex(query.mutexName),
+                                                     CONTEXT);
+                            conn_->execute(query.query);
+                        }
+                        _extractResultSet(lock, conn_);
+                    } catch (database::mysql::ER_NONEXISTING_GRANT_ const& ex) {
+                        // Ignore errors reported by non-existing grants when executing REVOKE statements.
+                        // These statements are presently considered as the best effort and may not always
+                        // succeed.
+                        if (_sqlRequestType != protocol::SqlRequestType::REVOKE_ACCESS) throw;
+                        resultSet["result_set"]["status_ext"] = protocol::StatusExt::NONE;
+                        resultSet["result_set"]["status_ext_str"] =
+                                protocol::toString(protocol::StatusExt::NONE);
+                        resultSet["result_set"]["error"] = "";
+                        resultSet["result_set"]["char_set_name"] = conn_->charSetName();
+                        resultSet["result_set"]["has_result"] = 0;
                     }
-                    _extractResultSet(lock, conn_);
                 }
             });
             setStatus(lock, protocol::Status::SUCCESS);
@@ -306,6 +324,13 @@ vector<Query> WorkerSqlHttpRequest::_queries(shared_ptr<Connection> const& conn)
         case protocol::SqlRequestType::GRANT_ACCESS: {
             for (auto const& host : _hosts) {
                 string const query = g.grant("ALL", _databaseName, _user, host);
+                queries.emplace_back(Query(query));
+            }
+            break;
+        }
+        case protocol::SqlRequestType::REVOKE_ACCESS: {
+            for (auto const& host : _hosts) {
+                string const query = g.revoke("ALL", _databaseName, _user, host);
                 queries.emplace_back(Query(query));
             }
             break;
