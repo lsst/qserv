@@ -111,6 +111,14 @@ private:
     std::vector<std::shared_ptr<ColumnRef const>> _sourceColumnRefs;
 };
 
+/// @brief encapsulates an area restrictor plus dilation needed for partition selection.
+struct DispatchArea {
+    std::shared_ptr<AreaRestrictor const> restrictor;
+    double dilationDeg = 0.0;  ///< Degrees to dilate region by; 0 for none.
+};
+
+std::ostream& operator<<(std::ostream& os, DispatchArea const& area);
+
 class AreaRestrictorBox : public AreaRestrictor {
 public:
     AreaRestrictorBox(std::string const& lonMinDegree, std::string const& latMinDegree,

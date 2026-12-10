@@ -552,6 +552,9 @@ struct Vertex {
     /// of the table referenced by `tr`. This member is used during query
     /// validation and rewriting.
     double overlap;
+    /// True if this table reference is the null-supplying side of an outer join, e.g., in `A LEFT JOIN B`, B
+    /// is null-supplying because its columns are filled with NULL when no B row matches.
+    bool nullSupplying = false;
     /// `edges` is the set of edges incident to this vertex, implemented
     /// as a sorted vector. It will contain at most one edge to another
     /// vertex in the relation graph, and will never contain a loop.
@@ -611,7 +614,12 @@ public:
 
     /// This constructor creates a relation graph from a query.
     /// If the query is not evaluable, an exception is thrown.
-    RelationGraph(query::SelectStmt& stmt, TableInfoPool& pool);
+    RelationGraph(query::SelectStmt& stmt, TableInfoPool& pool,
+                  query::SecIdxRestrictorVecPtr secIdxRestrictors = nullptr,
+                  query::AreaRestrictorVecPtr areaRestrictors = nullptr);
+
+    /// @brief Determines which area restrictors can be used for chunk selection + dispatch
+    query::DispatchAreaVec makeDispatchAreas(query::AreaRestrictorVecPtr const& restrictors) const;
 
     /// `empty` returns `true` if this graph has no vertices.
     bool empty() const { return _vertices.empty(); }
@@ -645,7 +653,8 @@ private:
     void _dumpGraph() const;
 
     // Graph validation
-    bool _validate();
+    bool _validate(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,
+                   query::AreaRestrictorVecPtr const& areaRestrictors);
 };
 
 }  // namespace lsst::qserv::qana

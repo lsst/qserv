@@ -43,6 +43,7 @@
 #include "boost/algorithm/string.hpp"
 
 // Qserv headers
+#include "css/StripingParams.h"
 #include "global/intTypes.h"
 #include "qproc/ChunkSpec.h"
 #include "qproc/IndexMap.h"
@@ -66,6 +67,18 @@ using lsst::qserv::IntVector;
 using lsst::qserv::qproc::ChunkSpec;
 using lsst::qserv::qproc::ChunkSpecVector;
 using lsst::qserv::qproc::SecondaryIndex;
+
+namespace {
+
+std::set<std::pair<int, int>> subChunks(ChunkSpecVector const& specs) {
+    std::set<std::pair<int, int>> ids;
+    for (auto const& spec : specs) {
+        for (auto subChunk : spec.subChunks) ids.emplace(spec.chunkId, subChunk);
+    }
+    return ids;
+}
+
+}  // namespace
 
 struct Fixture {
     Fixture(void) : si() {}
@@ -99,6 +112,52 @@ BOOST_AUTO_TEST_CASE(SecLookup) {
     BOOST_CHECK_EQUAL(csv[2], ChunkSpec(102, {1, 2, 3}));
 }
 
+BOOST_AUTO_TEST_CASE(AreaNeighborsDilation) {
+    qproc::IndexMap indexMap(css::StripingParams(50, 4, 0, 0.01), std::make_shared<SecondaryIndex>());
+    std::vector<std::shared_ptr<query::AreaRestrictor>> areas = {
+            std::make_shared<query::AreaRestrictorCircle>("10", "0.5", "0.1"),
+            std::make_shared<query::AreaRestrictorBox>("10", "0.4", "10.2", "0.6"),
+            std::make_shared<query::AreaRestrictorCircle>("0", "-89.9", "0.05")};
+    for (auto const& area : areas) {
+        BOOST_TEST_CONTEXT(*area) {
+            auto const local = subChunks(indexMap.getChunks({{area, 0.0}}, nullptr));
+            auto const dilated = subChunks(indexMap.getChunks({{area, 2.0}}, nullptr));
+            BOOST_CHECK_GT(dilated.size(), local.size());
+            BOOST_CHECK(std::includes(dilated.begin(), dilated.end(), local.begin(), local.end()));
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(PolygonDilationBounds) {
+    qproc::IndexMap indexMap(css::StripingParams(50, 4, 0, 0.01), std::make_shared<SecondaryIndex>());
+    auto coverage = [&](std::shared_ptr<query::AreaRestrictor> const& area, double dilationDeg) {
+        return subChunks(indexMap.getChunks({{area, dilationDeg}}, nullptr));
+    };
+    auto includes = [](auto const& outer, auto const& inner) {
+        return std::includes(outer.begin(), outer.end(), inner.begin(), inner.end());
+    };
+    double const radius = 0.1;
+    // A long, thin strip along the equator: 10 degrees by 0.01 degrees.
+    auto const strip = std::make_shared<query::AreaRestrictorPoly>(
+            std::vector<std::string>{"10", "0", "20", "0", "20", "0.01", "10", "0.01"});
+    auto const dilated = coverage(strip, radius);
+    BOOST_CHECK(includes(dilated, coverage(strip, 0.0)));
+    // Points within the dilation radius of the strip, beyond each edge.
+    for (auto const& [lon, lat] : std::vector<std::pair<std::string, std::string>>{
+                 {"15", "-0.09"}, {"15", "0.1"}, {"9.91", "0.005"}, {"20.09", "0.005"}}) {
+        BOOST_TEST_CONTEXT(lon << "," << lat) {
+            auto const probe = std::make_shared<query::AreaRestrictorCircle>(lon, lat, "0.001");
+            BOOST_CHECK(includes(dilated, coverage(probe, 0.0)));
+        }
+    }
+    auto const boundingBox = std::make_shared<query::AreaRestrictorBox>("10", "0", "20", "0.01");
+    auto const boundingCircle = std::make_shared<query::AreaRestrictorCircle>("15", "0.005", "5.001");
+    auto const circleCoverage = coverage(boundingCircle, radius);
+    BOOST_CHECK(includes(coverage(boundingBox, radius), dilated));
+    BOOST_CHECK(includes(circleCoverage, dilated));
+    BOOST_CHECK_LT(dilated.size() * 4, circleCoverage.size());
+}
+
 BOOST_AUTO_TEST_CASE(IndLookupArea) {
     // Lookup area using IndexMap interface
 }
@@ -111,9 +170,9 @@ BOOST_AUTO_TEST_CASE(IndLookupPoint) {
 BOOST_AUTO_TEST_CASE(ChunksAreUnique) {
     // Ensure chunks only appear once in the list for dispatch, even if we have overlapping restrictors.
     qproc::IndexMap indexMap(css::StripingParams(50, 4, 0, 0.1), std::make_shared<SecondaryIndex>());
-    auto const areas = std::make_shared<query::AreaRestrictorVec>(
-            query::AreaRestrictorVec{std::make_shared<query::AreaRestrictorBox>("0", "0", "3", "3"),
-                                     std::make_shared<query::AreaRestrictorCircle>("1", "1", "0.5")});
+    query::DispatchAreaVec const areas = {
+            {std::make_shared<query::AreaRestrictorBox>("0", "0", "3", "3"), 0.0},
+            {std::make_shared<query::AreaRestrictorCircle>("1", "1", "0.5"), 0.0}};
     auto const chunks = indexMap.getChunks(areas, nullptr);
     BOOST_REQUIRE(!chunks.empty());
     std::set<int> chunkIds;
