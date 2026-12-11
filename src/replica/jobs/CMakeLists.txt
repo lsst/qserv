@@ -35,6 +35,7 @@ target_sources(replica_jobs PRIVATE
     SqlJobResult.cc
     SqlQueryJob.cc
     SqlRemoveTablePartitionsJob.cc
+    SqlRevokeAccessJob.cc
     SqlRowStatsJob.cc
     VerifyJob.cc
 )

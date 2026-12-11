@@ -232,6 +232,14 @@ public:
 };
 
 /**
+ * Thrown on attempts to revoke non-existing grants.
+ */
+class ER_NONEXISTING_GRANT_ : public Error {
+public:
+    using Error::Error;
+};
+
+/**
  * Instances of this exception class are thrown on failed attempts
  * to interpret the contents of the result set.
  */

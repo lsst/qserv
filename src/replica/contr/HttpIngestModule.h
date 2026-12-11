@@ -181,13 +181,19 @@ private:
     nlohmann::json _getRegular();
 
     /**
-     * Grant SELECT authorizations for the new database to Qserv
-     * MySQL account(s) at workers.
+     * Grant SELECT authorizations for the new database to Qserv MySQL account(s) at workers.
      * @param database database descriptor
      * @param allWorkers  'true' if all workers should be involved into the operation
      * @throws http::Error if the operation failed
      */
     void _grantDatabaseAccess(DatabaseInfo const& database, bool allWorkers) const;
+
+    /**
+     * Revoke database authorizations for the database from Qserv MySQL account(s) at workers.
+     * @param database database descriptor
+     * @param allWorkers  'true' if all workers should be involved into the operation
+     */
+    void _revokeDatabaseAccess(DatabaseInfo const& database, bool allWorkers) const;
 
     /**
      * Enable this database in Qserv workers by adding an entry
