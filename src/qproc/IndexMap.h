@@ -63,14 +63,15 @@ public:
      *   the cumulative spatial restrictors.
      *
      *   @param dispatchAreas: Area restrictors with the distance to dilate region(s) by.
-     *   @param secIdxRestrictors: Restrictors issued for secondary index columns.
+     *   @param dispatchSecIdx: Secondary index restrictors, with the distance to dilate subchunks by.
+     *   @param useSubChunks: Intersect subchunk IDs as well as chunk IDs when true.
      *   @returns:  list of chunk queried by all secondary index search and spatial (i.e. UDF) restrictors.
      *
      *   FIXME: Index and spatial lookup composition is only supported using SQL "AND"
      *          operator for now. "OR" support has to be added, see DM-2888, DM-4017.
      */
     ChunkSpecVector getChunks(query::DispatchAreaVec const& dispatchAreas,
-                              query::SecIdxRestrictorVecPtr const& secIdxRestrictors);
+                              query::DispatchSecIdxVec const& dispatchSecIdx, bool useSubChunks);
 
     class PartitioningMap;
 

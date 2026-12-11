@@ -180,9 +180,7 @@ query::SecIdxRestrictorVecPtr QuerySession::getSecIdxRestrictors() const {
     return _context->secIdxRestrictors;
 }
 
-query::SecIdxRestrictorVecPtr QuerySession::getDispatchSecIdxRestrictors() const {
-    return _context->dispatchSecIdxRestrictors;
-}
+query::DispatchSecIdxVec const& QuerySession::getDispatchSecIdx() const { return _context->dispatchSecIdx; }
 
 std::string QuerySession::getResultOrderBy() const {
     std::string orderBy;
@@ -209,12 +207,12 @@ void QuerySession::setScanInteractive() {
 void QuerySession::setupChunking(std::shared_ptr<SecondaryIndex> const& secondaryIndex) {
     if (hasChunks()) {
         auto const& dispatchAreas = getDispatchAreas();
-        auto dispatchSecIdxRestrictors = getDispatchSecIdxRestrictors();
+        auto const& dispatchSecIdx = getDispatchSecIdx();
         css::StripingParams partStriping = getDbStriping();
         auto const im = std::make_shared<IndexMap>(partStriping, secondaryIndex);
         ChunkSpecVector csv;
-        if (!dispatchAreas.empty() || dispatchSecIdxRestrictors != nullptr) {
-            csv = im->getChunks(dispatchAreas, dispatchSecIdxRestrictors);
+        if (!dispatchAreas.empty() || !dispatchSecIdx.empty()) {
+            csv = im->getChunks(dispatchAreas, dispatchSecIdx, _context->hasSubChunks());
         } else {  // Unrestricted: full-sky
             csv = im->getAllChunks();
         }

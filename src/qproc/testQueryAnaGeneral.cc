@@ -34,6 +34,7 @@
  */
 
 // System headers
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -55,6 +56,7 @@
 #include "ccontrol/HyriseAdapter.h"
 #include "ccontrol/ParseException.h"
 #include "css/CssAccess.h"
+#include "css/KvInterface.h"
 #include "qana/MatchEquiJoinRewrite.h"
 #include "qproc/ChunkQuerySpec.h"
 #include "qproc/ChunkSpec.h"
@@ -99,18 +101,24 @@ char const* const NOT_EVALUABLE_MSG =
 char const* const OUTER_SPATIAL_MSG =
         "AnalysisError:Cannot safely evaluate this combination of outer and spatial joins";
 
-/// @brief Verify that chunk setup dispatches a full scan, excluding known empty chunks.
-void checkFullScanDispatch(QuerySession& qs) {
+/// @brief Verify that a lookup on a table read with overlap is dilated for dispatch
+void checkDilatedDispatch(QuerySession& qs, double dilationDeg) {
+    auto const& dispatchSecIdx = qs.getDispatchSecIdx();
+    BOOST_REQUIRE_EQUAL(dispatchSecIdx.size(), 1U);
+    BOOST_CHECK_CLOSE(dispatchSecIdx.front().dilationDeg, dilationDeg, 1e-9);
     auto secondaryIndex = std::make_shared<lsst::qserv::qproc::SecondaryIndex>();
     lsst::qserv::qproc::IndexMap indexMap(qs.getDbStriping(), secondaryIndex);
-    auto const emptyChunks = qs.getEmptyChunks();
-    lsst::qserv::qproc::ChunkSpecVector expected;
-    for (auto const& chunk : indexMap.getAllChunks()) {
-        if (!emptyChunks || emptyChunks->count(chunk.chunkId) == 0) expected.push_back(chunk);
-    }
-    BOOST_REQUIRE(!expected.empty());
+    auto const local = indexMap.getChunks({}, {{dispatchSecIdx.front().restrictor, 0.0}}, true);
     qs.setupChunking(secondaryIndex);
-    BOOST_CHECK(qs.getChunksCopy() == expected);
+    auto const chunks = qs.getChunksCopy();
+    BOOST_CHECK_LT(chunks.size(), indexMap.getAllChunks().size());
+    // Every chunk the undilated lookup selects is still dispatched unless empty
+    auto const emptyChunks = qs.getEmptyChunks();
+    for (auto const& spec : local) {
+        if (emptyChunks && emptyChunks->count(spec.chunkId) != 0) continue;
+        BOOST_CHECK(std::any_of(chunks.begin(), chunks.end(),
+                                [&](auto const& chunk) { return chunk.chunkId == spec.chunkId; }));
+    }
 }
 }  // namespace
 ////////////////////////////////////////////////////////////////////////
@@ -2442,12 +2450,12 @@ BOOST_AUTO_TEST_CASE(SecondaryIndexMatchCoreTable) {
                         "SELECT o.objectIdObjTest, r.refObjectId FROM " + join +
                                 (child ? " JOIN RefSource c ON c.refObjectIdSourceTest=r.refObjectId" : "") +
                                 " WHERE " + predicate);
-                auto restrictors = qs->getDispatchSecIdxRestrictors();
-                BOOST_REQUIRE(restrictors);
-                BOOST_REQUIRE_EQUAL(restrictors->size(), 1U);
-                BOOST_CHECK_EQUAL(restrictors->front()->getSecIdxColumnRef()->getTable(),
+                auto const& restrictors = qs->getDispatchSecIdx();
+                BOOST_REQUIRE_EQUAL(restrictors.size(), 1U);
+                BOOST_CHECK_EQUAL(restrictors.front().dilationDeg, 0.0);
+                BOOST_CHECK_EQUAL(restrictors.front().restrictor->getSecIdxColumnRef()->getTable(),
                                   objectIsCore ? "Object" : "SimRefObject");
-                BOOST_CHECK_EQUAL(restrictors->front()->getSourceColumnRef()->getTableAlias(),
+                BOOST_CHECK_EQUAL(restrictors.front().restrictor->getSourceColumnRef()->getTableAlias(),
                                   child ? "c" : (objectIsCore ? "o" : "r"));
                 qs->addChunk(ChunkSpec::makeFake(100, true));
                 auto templates = qs->makeQueryTemplates();
@@ -2547,8 +2555,11 @@ BOOST_AUTO_TEST_CASE(SecondaryIndexChildLocality) {
     }
 }
 
-// The child is the core table, so the director lookup cannot select its partitions.
-BOOST_AUTO_TEST_CASE(SecondaryIndexOverlapFallsBackToFullScan) {
+// The child is the core table, so the director lookup is dilated by the director's overlap.
+BOOST_AUTO_TEST_CASE(SecondaryIndexOverlapDilatesDispatch) {
+    qsTest.css = lsst::qserv::css::CssAccess::createFromData(mapBuffer);
+    qsTest.css->getKvI()->set("/PARTITIONING/_0000000000/nStripes", "50");
+    qsTest.css->getKvI()->set("/PARTITIONING/_0000000000/nSubStripes", "4");
     NoMatchEquiJoinRewrite const noRewrite;
     qsTest.sqlConfig =
             SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
@@ -2563,9 +2574,10 @@ BOOST_AUTO_TEST_CASE(SecondaryIndexOverlapFallsBackToFullScan) {
     BOOST_REQUIRE(qs->getError().empty());
     BOOST_REQUIRE(qs->getSecIdxRestrictors());
     BOOST_CHECK_EQUAL(qs->getSecIdxRestrictors()->size(), 1U);
-    BOOST_CHECK(!qs->getDispatchSecIdxRestrictors());
     BOOST_CHECK(qs->getDispatchAreas().empty());
-    checkFullScanDispatch(*qs);
+    BOOST_REQUIRE_EQUAL(qs->getDispatchSecIdx().size(), 1U);
+    BOOST_CHECK_GT(qs->getDispatchSecIdx().front().dilationDeg, 0.0);
+    checkDilatedDispatch(*qs, qs->getDispatchSecIdx().front().dilationDeg);
     BOOST_CHECK(queryAnaHelper.buildFirstParallelQuery().find("`r`.`refObjectId`=1") != std::string::npos);
 }
 
@@ -2580,10 +2592,10 @@ BOOST_AUTO_TEST_CASE(SecondaryIndexSpatialSelfJoinCoreTable) {
             "AND b.objectIdObjTest=1 AND a.objectIdObjTest=2");
     BOOST_REQUIRE(qs->getSecIdxRestrictors());
     BOOST_CHECK_EQUAL(qs->getSecIdxRestrictors()->size(), 2U);
-    auto restrictors = qs->getDispatchSecIdxRestrictors();
-    BOOST_REQUIRE(restrictors);
-    BOOST_REQUIRE_EQUAL(restrictors->size(), 1U);
-    BOOST_CHECK_EQUAL(restrictors->front()->getSourceColumnRef()->getTableAlias(), "b");
+    auto const& restrictors = qs->getDispatchSecIdx();
+    BOOST_REQUIRE_EQUAL(restrictors.size(), 1U);
+    BOOST_CHECK_EQUAL(restrictors.front().dilationDeg, 0.0);
+    BOOST_CHECK_EQUAL(restrictors.front().restrictor->getSourceColumnRef()->getTableAlias(), "b");
     qs->addChunk(ChunkSpec::makeFake(100, true));
     auto templates = qs->makeQueryTemplates();
     auto spec = qs->buildChunkQuerySpec(templates, *qs->cQueryBegin());
@@ -2632,6 +2644,45 @@ BOOST_AUTO_TEST_CASE(ChildFirstDirectorSecondSpatialJoin) {
     std::string actual = queryAnaHelper.buildFirstParallelQuery();
     BOOST_CHECK(actual.find("`Subchunks_LSST_100`.`Object_100_") != std::string::npos);
     BOOST_CHECK(actual.find("`LSST`.`Source_100` AS `s`") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ChildAreaNarrowsDispatch) {
+    qsTest.css = lsst::qserv::css::CssAccess::createFromData(mapBuffer);
+    qsTest.css->getKvI()->set("/PARTITIONING/_0000000000/nStripes", "50");
+    qsTest.css->getKvI()->set("/PARTITIONING/_0000000000/nSubStripes", "4");
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST",
+              {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}},
+               {"Source", {"objectIdSourceTest", "raObjectTest", "declObjectTest", "subChunkId"}}}}}));
+    for (bool spatialJoin : {false, true}) {
+        BOOST_TEST_CONTEXT("spatial join: " << spatialJoin) {
+            auto qs = queryAnaHelper.buildQuerySession(
+                    qsTest,
+                    std::string("SELECT s.objectIdSourceTest FROM Source s") +
+                            (spatialJoin ? ", Object o" : "") +
+                            " WHERE s.objectIdSourceTest=1 "
+                            "AND scisql_s2PtInCircle(s.raObjectTest,s.declObjectTest,10,-83.2,0.01)=1" +
+                            (spatialJoin ? " AND scisql_angSep(s.raObjectTest,s.declObjectTest,"
+                                           "o.ra_Test,o.decl_Test)<0.01"
+                                         : ""));
+            BOOST_REQUIRE(qs->getError().empty());
+            BOOST_CHECK_EQUAL(qs->dbgGetContext()->hasSubChunks(), spatialJoin);
+            BOOST_REQUIRE_EQUAL(qs->getDispatchSecIdx().size(), 1U);
+            BOOST_REQUIRE_EQUAL(qs->getDispatchAreas().size(), 1U);
+            BOOST_CHECK_EQUAL(qs->getDispatchAreas().front().dilationDeg, 0.0);
+            auto secondaryIndex = std::make_shared<lsst::qserv::qproc::SecondaryIndex>();
+            lsst::qserv::qproc::IndexMap indexMap(qs->getDbStriping(), secondaryIndex);
+            auto expected = indexMap.getChunks(qs->getDispatchAreas(), qs->getDispatchSecIdx(),
+                                               qs->dbgGetContext()->hasSubChunks());
+            qs->setupChunking(secondaryIndex);
+            auto chunks = qs->getChunksCopy();
+            BOOST_CHECK(chunks == expected);
+            if (!spatialJoin) {
+                auto spec = qs->buildChunkQuerySpec(qs->makeQueryTemplates(), *qs->cQueryBegin());
+                BOOST_CHECK(spec->subChunkIds.empty());
+            }
+        }
+    }
 }
 
 // For director-child spatial joins, the child must be the core table (no overlap).
@@ -2722,6 +2773,9 @@ BOOST_AUTO_TEST_CASE(OuterJoinAroundSpatialPairRejected) {
 }
 
 BOOST_AUTO_TEST_CASE(OuterJoinNotSplitByOverlap) {
+    qsTest.css = lsst::qserv::css::CssAccess::createFromData(mapBuffer);
+    qsTest.css->getKvI()->set("/PARTITIONING/_0000000000/nStripes", "50");
+    qsTest.css->getKvI()->set("/PARTITIONING/_0000000000/nSubStripes", "4");
     qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
             {{"LSST", {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}}}}}));
     for (auto const& where : {" AND scisql_s2PtInCircle(c.ra_Test,c.decl_Test,55,-1,0.001)=1", ""}) {
@@ -2759,9 +2813,8 @@ BOOST_AUTO_TEST_CASE(OuterJoinNotSplitByOverlap) {
     BOOST_REQUIRE(qs->getError().empty());
     BOOST_REQUIRE(qs->getSecIdxRestrictors());
     BOOST_CHECK_EQUAL(qs->getSecIdxRestrictors()->size(), 1U);
-    BOOST_CHECK(!qs->getDispatchSecIdxRestrictors());
     BOOST_CHECK(qs->getDispatchAreas().empty());
-    checkFullScanDispatch(*qs);
+    checkDilatedDispatch(*qs, 0.01);
     BOOST_CHECK(queryAnaHelper.buildFirstParallelQuery().find("`c`.`objectIdObjTest`=1") !=
                 std::string::npos);
 }
@@ -2979,6 +3032,9 @@ BOOST_AUTO_TEST_CASE(MatchTableSpatialPredicateRejected) {
 
 // A child has no overlap, so it is always the initial vertex of a director-child spatial join.
 BOOST_AUTO_TEST_CASE(SecondaryIndexOnDirectorOfChildJoin) {
+    qsTest.css = lsst::qserv::css::CssAccess::createFromData(mapBuffer);
+    qsTest.css->getKvI()->set("/PARTITIONING/_0000000000/nStripes", "50");
+    qsTest.css->getKvI()->set("/PARTITIONING/_0000000000/nSubStripes", "4");
     qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
             {{"LSST",
               {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}},
@@ -2991,24 +3047,34 @@ BOOST_AUTO_TEST_CASE(SecondaryIndexOnDirectorOfChildJoin) {
                         std::string("SELECT o.objectIdObjTest FROM ") + from +
                                 " WHERE scisql_angSep(o.ra_Test, o.decl_Test, s.raObjectTest, "
                                 "s.declObjectTest) < 0.02 AND o.objectIdObjTest = 1" +
-                                (area ? " AND scisql_s2PtInCircle(o.ra_Test,o.decl_Test,55,-1,0.001)=1"
-                                      : ""));
+                                (area ? " AND scisql_s2PtInCircle(o.ra_Test,o.decl_Test,10,-83.2,5)=1" : ""));
                 BOOST_REQUIRE(qs->getError().empty());
                 BOOST_REQUIRE(qs->getSecIdxRestrictors());
                 BOOST_CHECK_EQUAL(qs->getSecIdxRestrictors()->size(), 1U);
-                BOOST_CHECK(!qs->getDispatchSecIdxRestrictors());
+                BOOST_REQUIRE_EQUAL(qs->getDispatchSecIdx().size(), 1U);
+                BOOST_CHECK_CLOSE(qs->getDispatchSecIdx().front().dilationDeg, 0.02, 1e-9);
                 if (area) {
                     BOOST_REQUIRE(qs->getAreaRestrictors());
                     BOOST_REQUIRE_EQUAL(qs->getDispatchAreas().size(), 1U);
                     BOOST_CHECK_CLOSE(qs->getDispatchAreas().front().dilationDeg, 0.02, 1e-9);
                     auto secondaryIndex = std::make_shared<lsst::qserv::qproc::SecondaryIndex>();
                     lsst::qserv::qproc::IndexMap indexMap(qs->getDbStriping(), secondaryIndex);
+                    auto expected = indexMap.getChunks(qs->getDispatchAreas(), qs->getDispatchSecIdx(),
+                                                       qs->dbgGetContext()->hasSubChunks());
                     qs->setupChunking(secondaryIndex);
-                    BOOST_CHECK_GT(qs->getChunksSize(), 0);
-                    BOOST_CHECK_LT(qs->getChunksCopy().size(), indexMap.getAllChunks().size());
+                    auto const emptyChunks = qs->getEmptyChunks();
+                    if (emptyChunks) {
+                        expected.erase(std::remove_if(expected.begin(), expected.end(),
+                                                      [&](auto const& chunk) {
+                                                          return emptyChunks->count(chunk.chunkId) != 0;
+                                                      }),
+                                       expected.end());
+                    }
+                    BOOST_CHECK(!qs->getChunksCopy().empty());
+                    BOOST_CHECK(qs->getChunksCopy() == expected);
                 } else {
                     BOOST_CHECK(qs->getDispatchAreas().empty());
-                    checkFullScanDispatch(*qs);
+                    checkDilatedDispatch(*qs, 0.02);
                 }
                 // The lookup still filters rows on the workers.
                 BOOST_CHECK(queryAnaHelper.buildFirstParallelQuery().find("`o`.`objectIdObjTest`=1") !=
@@ -3110,10 +3176,10 @@ BOOST_AUTO_TEST_CASE(SecondaryIndexLocalLookupWins) {
             "AND a.objectIdObjTest=1 AND b.objectIdObjTest=2");
     BOOST_REQUIRE(qs->getSecIdxRestrictors());
     BOOST_CHECK_EQUAL(qs->getSecIdxRestrictors()->size(), 2U);
-    auto restrictors = qs->getDispatchSecIdxRestrictors();
-    BOOST_REQUIRE(restrictors);
-    BOOST_REQUIRE_EQUAL(restrictors->size(), 1U);
-    BOOST_CHECK_EQUAL(restrictors->front()->getSourceColumnRef()->getTableAlias(), "a");
+    auto const& restrictors = qs->getDispatchSecIdx();
+    BOOST_REQUIRE_EQUAL(restrictors.size(), 1U);
+    BOOST_CHECK_EQUAL(restrictors.front().dilationDeg, 0.0);
+    BOOST_CHECK_EQUAL(restrictors.front().restrictor->getSourceColumnRef()->getTableAlias(), "a");
 }
 
 BOOST_AUTO_TEST_CASE(DirectorChildPtInCircleSpatialJoin) {

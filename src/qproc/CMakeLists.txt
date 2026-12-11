@@ -12,6 +12,7 @@ target_sources(qproc PRIVATE
 target_link_libraries(qproc PRIVATE
     cconfig
     log
+    partition
     sphgeom
 )
 
@@ -31,6 +32,7 @@ FUNCTION(qproc_tests)
             query
             css
             qmeta
+            partition
             rproc
             Boost::unit_test_framework
             Threads::Threads

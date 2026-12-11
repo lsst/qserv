@@ -61,6 +61,9 @@ class SecIdxRestrictor;
 typedef std::vector<std::shared_ptr<SecIdxRestrictor>> SecIdxRestrictorVec;
 typedef std::shared_ptr<SecIdxRestrictorVec> SecIdxRestrictorVecPtr;
 
+struct DispatchSecIdx;
+typedef std::vector<DispatchSecIdx> DispatchSecIdxVec;
+
 }  // namespace lsst::qserv::query
 
 #endif /* LSST_QSERV_QUERY_TYPES_H_ */

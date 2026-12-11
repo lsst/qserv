@@ -33,15 +33,15 @@
 
 // System headers
 #include <algorithm>
-#include <cassert>
+#include <cstdint>
 #include <iterator>
+#include <map>
 #include <memory>
-#include <stdexcept>
 #include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
-
-// Third-party headers
-#include "boost/lexical_cast.hpp"
 
 // LSST headers
 #include "lsst/log/Log.h"
@@ -50,9 +50,12 @@
 #include "lsst/sphgeom/Chunker.h"
 #include "lsst/sphgeom/Circle.h"
 #include "lsst/sphgeom/CompoundRegion.h"
+#include "lsst/sphgeom/NormalizedAngleInterval.h"
 
 // Qserv headers
 #include "global/intTypes.h"
+#include "partition/Chunker.h"
+#include "partition/Geometry.h"
 #include "qproc/QueryProcessingError.h"
 #include "qproc/SecondaryIndex.h"
 #include "query/AreaRestrictor.h"
@@ -93,6 +96,12 @@ std::shared_ptr<Region> dilated(Region const& region, double radiusDeg) {
     return std::make_shared<lsst::sphgeom::IntersectionRegion>(std::move(bounds));
 }
 
+lsst::sphgeom::Box toSphgeomBox(lsst::partition::SphericalBox const& box) {
+    return lsst::sphgeom::Box(
+            lsst::sphgeom::NormalizedAngleInterval::fromDegrees(box.getLonMin(), box.getLonMax()),
+            lsst::sphgeom::AngleInterval::fromDegrees(box.getLatMin(), box.getLatMax()));
+}
+
 }  // anonymous namespace
 
 namespace lsst::qserv::qproc {
@@ -110,6 +119,7 @@ public:
     };
     explicit PartitioningMap(css::StripingParams const& sp) {
         _chunker = std::make_shared<lsst::sphgeom::Chunker>(sp.stripes, sp.subStripes);
+        _partitionChunker = std::make_shared<lsst::partition::Chunker>(0.0, sp.stripes, sp.subStripes);
     }
     /// @return un-canonicalized vector<SubChunks> of concatenated region
     /// results. Regions are assumed to be joined by implicit "OR" and not "AND"
@@ -134,6 +144,44 @@ public:
     }
 
     inline SubChunksVector getCoverage(Region const& r) { return _chunker->getSubChunksIntersecting(r); }
+
+    /// @return surrounding subchunk coveraged based on the given radius
+    SubChunksVector getNeighborhood(ChunkSpecVector const& specs, double radiusDeg) {
+        std::set<std::pair<std::int32_t, std::int32_t>> seen;
+        SubChunksVector scv;
+        auto addCoverage = [&](lsst::partition::SphericalBox box) {
+            box.expand(radiusDeg);
+            SubChunksVector area = getCoverage(toSphgeomBox(box));
+            scv.insert(scv.end(), area.begin(), area.end());
+        };
+        for (auto const& spec : specs) {
+            if (!_chunker->valid(spec.chunkId)) {
+                throw std::invalid_argument("Director index returned chunk " + std::to_string(spec.chunkId) +
+                                            ", which is not valid for the database's partitioning");
+            }
+            std::vector<std::int32_t> validSubChunks;
+            _partitionChunker->getSubChunks(validSubChunks, spec.chunkId);
+            if (spec.subChunks.empty()) {
+                if (seen.emplace(spec.chunkId, -1).second) {
+                    addCoverage(_partitionChunker->getChunkBounds(spec.chunkId));
+                }
+                continue;
+            }
+            for (auto subChunkId : spec.subChunks) {
+                if (std::find(validSubChunks.begin(), validSubChunks.end(), subChunkId) ==
+                    validSubChunks.end()) {
+                    throw std::invalid_argument("Director index returned sub-chunk " +
+                                                std::to_string(subChunkId) + " for chunk " +
+                                                std::to_string(spec.chunkId) +
+                                                ", which is not valid for the database's partitioning");
+                }
+                if (seen.emplace(spec.chunkId, subChunkId).second) {
+                    addCoverage(_partitionChunker->getSubChunkBounds(spec.chunkId, subChunkId));
+                }
+            }
+        }
+        return scv;
+    }
     ChunkSpecVector getAllChunks() const {
         Int32Vector allChunks = _chunker->getAllChunks();
         ChunkSpecVector csv;
@@ -146,6 +194,7 @@ public:
 
 private:
     std::shared_ptr<lsst::sphgeom::Chunker> _chunker;
+    std::shared_ptr<lsst::partition::Chunker> _partitionChunker;
 };
 
 ////////////////////////////////////////////////////////////////////////
@@ -159,19 +208,32 @@ ChunkSpecVector IndexMap::getAllChunks() { return _pm->getAllChunks(); }
 
 //  Compute chunks coverage of spatial and secondary index restrictors
 ChunkSpecVector IndexMap::getChunks(query::DispatchAreaVec const& dispatchAreas,
-                                    query::SecIdxRestrictorVecPtr const& secIdxRestrictors) {
+                                    query::DispatchSecIdxVec const& dispatchSecIdx, bool useSubChunks) {
     // Secondary Index lookups
     if (!_si) {
         throw util::Bug(ERR_LOC, "Invalid SecondaryIndex in IndexMap. Check IndexMap(...)");
     }
     ChunkSpecVector indexSpecs;
-    bool hasIndex = true;
+    bool const hasIndex = !dispatchSecIdx.empty();
     bool hasRegion = true;
-    if (secIdxRestrictors != nullptr) {
-        indexSpecs = _si->lookup(*secIdxRestrictors);
-        LOGS(_log, LOG_LVL_TRACE, "Index specs: " << util::printable(indexSpecs));
-    } else {
-        hasIndex = false;
+    std::map<double, query::SecIdxRestrictorVec> lookups;
+    for (auto const& [restrictor, dilationDeg] : dispatchSecIdx) lookups[dilationDeg].push_back(restrictor);
+    for (auto const& [dilationDeg, restrictors] : lookups) {
+        ChunkSpecVector specs = _si->lookup(restrictors);
+        if (dilationDeg > 0.0) {
+            SubChunksVector neighborhood;
+            try {
+                neighborhood = _pm->getNeighborhood(specs, dilationDeg);
+            } catch (std::exception const& e) {
+                throw QueryProcessingError(std::string("Cannot dilate director index lookup: ") + e.what());
+            }
+            specs.clear();
+            std::transform(neighborhood.begin(), neighborhood.end(), std::back_inserter(specs),
+                           convertSgSubChunks);
+            LOGS(_log, LOG_LVL_DEBUG,
+                 "Index lookup dilated by " << dilationDeg << " degrees: " << util::printable(specs));
+        }
+        indexSpecs.insert(indexSpecs.end(), specs.begin(), specs.end());
     }
 
     // Spatial area lookups
@@ -204,10 +266,15 @@ ChunkSpecVector IndexMap::getChunks(query::DispatchAreaVec const& dispatchAreas,
         // Perform AND with index and spatial
         normalize(indexSpecs);
         normalize(regionSpecs);
+        if (!useSubChunks) {
+            for (auto& spec : indexSpecs) spec.subChunks.clear();
+            for (auto& spec : regionSpecs) spec.subChunks.clear();
+        }
         intersectSorted(indexSpecs, regionSpecs);
-        LOGS(_log, LOG_LVL_TRACE, "merged subChunks=" << util::printable(regionSpecs));
+        LOGS(_log, LOG_LVL_TRACE, "merged subChunks=" << util::printable(indexSpecs));
         return indexSpecs;
     } else if (hasIndex) {
+        normalize(indexSpecs);
         return indexSpecs;
     } else if (hasRegion) {
         normalize(regionSpecs);  // remove any duplicates from overlapping regions

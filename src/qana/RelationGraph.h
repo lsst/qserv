@@ -632,9 +632,8 @@ public:
                   query::SecIdxRestrictorVecPtr secIdxRestrictors = nullptr,
                   query::AreaRestrictorVecPtr areaRestrictors = nullptr);
 
-    /// @brief Determines which secondary index restrictors can be used for chunk selection + dispatch.
-    query::SecIdxRestrictorVecPtr makeDispatchSecIdxRestrictors(
-            query::SecIdxRestrictorVecPtr const& restrictors) const;
+    /// @brief Determines which secondary index restrictors can be used for chunk selection + dispatch
+    query::DispatchSecIdxVec makeDispatchSecIdx(query::SecIdxRestrictorVecPtr const& restrictors) const;
 
     /// @brief Determines which area restrictors can be used for chunk selection + dispatch
     query::DispatchAreaVec makeDispatchAreas(query::AreaRestrictorVecPtr const& restrictors) const;

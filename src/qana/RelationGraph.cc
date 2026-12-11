@@ -1143,33 +1143,39 @@ RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool,
     swap(g);
 }
 
-query::SecIdxRestrictorVecPtr RelationGraph::makeDispatchSecIdxRestrictors(
+query::DispatchSecIdxVec RelationGraph::makeDispatchSecIdx(
         query::SecIdxRestrictorVecPtr const& restrictors) const {
-    if (!restrictors) return nullptr;
-    query::SecIdxRestrictorVec local;
+    query::DispatchSecIdxVec local;
+    query::DispatchSecIdxVec dilated;
+    if (!restrictors) return local;
     for (auto const& restrictor : *restrictors) {
         auto const source = restrictor->getSourceColumnRef();
         auto const* vertices = source ? &_map.find(*source) : nullptr;
         if (vertices == nullptr || vertices->empty()) {
-            // Cannot establish locality. Omit the lookup from partition selection.
             LOGS(_log, LOG_LVL_WARN,
                  "Secondary index restrictor without a table reference ignored: " << *restrictor);
             continue;
         }
 
-        // To be local, all matches must require 0 overlap.
-        bool const isLocal = std::all_of(vertices->begin(), vertices->end(),
-                                         [](Vertex const* v) { return v->overlap == 0.0; });
-        if (isLocal) {
-            local.push_back(restrictor);
+        double radius = 0.0;
+        for (auto const* vertex : *vertices) radius = std::max(radius, vertex->overlap);
+        if (std::isinf(radius)) {
+            LOGS(_log, LOG_LVL_WARN,
+                 "Secondary index restrictor on an unreachable table reference ignored: " << *restrictor);
+            continue;
+        }
+        if (radius == 0.0) {
+            local.push_back({restrictor, 0.0});
         } else {
-            LOGS(_log, LOG_LVL_DEBUG,
-                 "Cannot use secondary index restrictor " << *restrictor
-                                                          << " for dispatch: overlap required");
+            dilated.push_back({restrictor, radius});
         }
     }
 
-    return local.empty() ? nullptr : std::make_shared<query::SecIdxRestrictorVec>(std::move(local));
+    if (!local.empty()) {
+        // already selects all the partitions we need
+        return local;
+    }
+    return dilated;
 }
 
 query::DispatchAreaVec RelationGraph::makeDispatchAreas(

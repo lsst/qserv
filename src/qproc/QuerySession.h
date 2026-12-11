@@ -116,7 +116,7 @@ public:
     /**
      * @brief Get Secondary Index Restrictors for chunk selection (with their dilation)
      */
-    query::SecIdxRestrictorVecPtr getDispatchSecIdxRestrictors() const;
+    query::DispatchSecIdxVec const& getDispatchSecIdx() const;
 
     void addChunk(ChunkSpec const& cs);
     void setDummy();

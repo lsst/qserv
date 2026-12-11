@@ -39,10 +39,11 @@
 // Local headers
 #include "css/CssAccess.h"
 #include "global/stringTypes.h"
-#include "query/ScanTableInfo.h"
 #include "qana/QueryMapping.h"
 #include "query/AreaRestrictor.h"
 #include "query/FromList.h"
+#include "query/ScanTableInfo.h"
+#include "query/SecIdxRestrictor.h"
 #include "query/typedefs.h"
 #include "query/ValueExpr.h"
 #include "util/CIUtils.h"
@@ -50,9 +51,7 @@
 // Forward declarations
 namespace lsst::qserv {
 namespace query {
-class AreaRestrictor;
 class ColumnRef;
-class SecIdxRestrictor;
 class TableRef;
 }  // namespace query
 namespace qproc {
@@ -163,7 +162,7 @@ public:
 
     // Restrictors usable for chunk dispatch
     DispatchAreaVec dispatchAreas;
-    SecIdxRestrictorVecPtr dispatchSecIdxRestrictors;
+    DispatchSecIdxVec dispatchSecIdx;
 
     /**
      * @brief Get and cache database schema information for all the tables in the passed-in FROM list.

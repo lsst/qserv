@@ -40,6 +40,7 @@
 // Qserv headers
 #include "ccontrol/HyriseAdapter.h"
 #include "css/CssAccess.h"
+#include "qana/AnalysisError.h"
 #include "qana/TablePlugin.h"
 #include "query/ColumnRef.h"
 #include "query/FromList.h"
@@ -92,6 +93,25 @@ struct TestFixture {
 };
 
 BOOST_FIXTURE_TEST_SUITE(Suite, TestFixture)
+
+BOOST_AUTO_TEST_CASE(PhysicalRequiresOneInputStatement) {
+    query::TestFactory factory;
+    auto context = factory.newContext(css, schemaCfg);
+    auto original = ccontrol::HyriseAdapter::makeSelectStmt("SELECT objectId FROM Object");
+    query::SelectStmt merge;
+    query::SelectStmt::Ptr preFlight;
+    qana::TablePlugin plugin;
+    for (auto inputs : {query::SelectStmtPtrVector{}, query::SelectStmtPtrVector{nullptr},
+                        query::SelectStmtPtrVector{original, original}}) {
+        qana::QueryPlugin::Plan plan(*original, inputs, preFlight, merge, false);
+        BOOST_CHECK_EXCEPTION(plugin.applyPhysical(plan, *context), qana::AnalysisBug,
+                              [](qana::AnalysisBug const& error) {
+                                  return std::string(error.what()) ==
+                                         "Bug:TablePlugin requires one parallel input statement";
+                              });
+        BOOST_CHECK(!preFlight);
+    }
+}
 
 void REQUIRE_IS_COLUMN_REF(std::vector<std::shared_ptr<query::ValueExpr>> const& valueExprs, int count) {
     if (count >= 0) {

@@ -46,6 +46,12 @@ std::ostream& operator<<(std::ostream& os, SecIdxRestrictor const& q) {
     return os;
 }
 
+std::ostream& operator<<(std::ostream& os, DispatchSecIdx const& secIdx) {
+    os << *secIdx.restrictor;
+    if (secIdx.dilationDeg > 0.0) os << " dilated by " << secIdx.dilationDeg << " deg";
+    return os;
+}
+
 std::string SecIdxRestrictor::sqlFragment() const {
     QueryTemplate qt;
     renderTo(qt);
