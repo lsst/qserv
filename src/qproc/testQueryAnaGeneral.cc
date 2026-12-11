@@ -2398,7 +2398,7 @@ BOOST_AUTO_TEST_CASE(NegatedSecondaryKeyPredicateNotUsedAsRestrictor) {
     }
 }
 
-BOOST_AUTO_TEST_CASE(NestedNegationSecondaryIndexRestrictions) {
+BOOST_AUTO_TEST_CASE(NestedNegationSecondaryIndexRestrictors) {
     qsTest.sqlConfig = SqlConfig(
             SqlConfig::MockDbTableColumns({{"LSST", {{"Object", {"objectIdObjTest", "ra_Test"}}}}}));
     std::vector<std::pair<std::string, bool>> const predicates = {
@@ -3220,7 +3220,7 @@ BOOST_AUTO_TEST_CASE(ChildChildDifferentDirectorsSharedPartitioning) {
     BOOST_CHECK_EQUAL(qs->getError(), NOT_EVALUABLE_MSG);
 }
 
-BOOST_AUTO_TEST_CASE(NotRestrictions) {
+BOOST_AUTO_TEST_CASE(NotRestrictors) {
     qsTest.sqlConfig = SqlConfig(
             SqlConfig::MockDbTableColumns({{"LSST", {{"Object", {"objectIdObjTest", "ra_Test"}}}}}));
     std::vector<std::pair<std::string, bool>> const predicates = {

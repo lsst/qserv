@@ -35,7 +35,6 @@
 #include <iterator>
 #include <list>
 #include <map>
-#include <random>
 #include <sstream>
 #include <string>
 
@@ -94,42 +93,22 @@ BOOST_AUTO_TEST_CASE(Basic) {
     BOOST_CHECK_EQUAL(c5.chunkId, 105);
 }
 
-BOOST_AUTO_TEST_CASE(Intersect) {
-    ChunkSpec c1c2;
+BOOST_AUTO_TEST_CASE(Restrict) {
+    ChunkSpec cs(100, {1, 10, 11, 12});
+    BOOST_CHECK_THROW(cs.restrict(ChunkSpec(101, {1})), lsst::qserv::util::Bug);
+    cs.restrict(ChunkSpec(100, {2, 10, 12, 13}));
+    BOOST_CHECK_EQUAL(cs, ChunkSpec(100, {10, 12}));
 
-    int forC1 = 5;
-    int forC2 = 10;
-    c1.subChunks.push_back(1);
-    c2.subChunks.push_back(2);
-    c3.subChunks.push_back(3);
-
-    for (int i = 10; i < 20; ++i) {
-        if (forC1 > 0) {
-            c1.subChunks.push_back(i);
-            --forC1;
-        }
-        if (forC2 > 0) {
-            c2.subChunks.push_back(i);
-            --forC2;
-        }
-        c3.subChunks.push_back(i);
-    }
-    // Throws because chunkIds are different.
-    BOOST_CHECK_THROW(c1c2 = c1.intersect(c2), lsst::qserv::util::Bug);
-    c1.chunkId = c2.chunkId = 100;  // Make them the same
-    c1c2 = c1.intersect(c2);
-    BOOST_CHECK_EQUAL(c1c2.subChunks.size(), IntVector::size_type(5));
-    BOOST_CHECK(c1c2.subChunks.size() != c2.subChunks.size());
-
-    // Same results after shuffling
-    std::ranges::shuffle(c1c2.subChunks, std::mt19937{std::random_device{}()});
-    ChunkSpec nc1c2 = c1c2.intersect(c2);
-    // Sort c1c2 so that the equals comparison works.
-    std::sort(c1c2.subChunks.begin(), c1c2.subChunks.end());
-    BOOST_CHECK_EQUAL(c1c2, nc1c2);
-
+    // empty subChunks list means all subchunks
     ChunkSpec const all(10, {});
-    BOOST_CHECK_EQUAL(all.intersect(all), all);
+    ChunkSpec allAll = all;
+    allAll.restrict(all);
+    BOOST_CHECK_EQUAL(allAll, all);
+    ChunkSpec some(10, {1, 2});
+    some.restrict(all);
+    BOOST_CHECK_EQUAL(some, ChunkSpec(10, {1, 2}));
+    allAll.restrict(some);
+    BOOST_CHECK_EQUAL(allAll, ChunkSpec(10, {1, 2}));
 }
 BOOST_AUTO_TEST_CASE(Vector) {
     // Test the intersection where:
@@ -177,13 +156,18 @@ BOOST_AUTO_TEST_CASE(Vector) {
 }
 
 BOOST_AUTO_TEST_CASE(EmptyIntersection) {
-    auto empty = ChunkSpec(10, {1}).intersect(ChunkSpec(10, {2}));
+    ChunkSpec empty(10, {1});
+    empty.restrict(ChunkSpec(10, {2}));
     BOOST_REQUIRE_EQUAL(empty, ChunkSpec());
 
     // Further restrictions should stay empty.
     for (auto const& restriction : {ChunkSpec(10, {3}), ChunkSpec(10, {})}) {
-        BOOST_CHECK_EQUAL(empty.intersect(restriction), ChunkSpec());
-        BOOST_CHECK_EQUAL(restriction.intersect(empty), ChunkSpec());
+        ChunkSpec lhs = empty;
+        lhs.restrict(restriction);
+        BOOST_CHECK_EQUAL(lhs, ChunkSpec());
+        ChunkSpec rhs = restriction;
+        rhs.restrict(empty);
+        BOOST_CHECK_EQUAL(rhs, ChunkSpec());
     }
 }
 

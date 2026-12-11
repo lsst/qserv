@@ -41,20 +41,6 @@
 #include "util/Bug.h"
 #include "util/IterableFormatter.h"
 
-namespace {  // File-scope helpers
-/// A "good" number of subchunks to include in a chunk query.  This is
-/// a guess. The best value is an open question
-// TODO:UJ `ChunkSpecFragmenter` has the purpose of limiting the
-//         number of subchunks per ChunkSpec (which works out to
-//         subchunkids per Job).
-//         Each subchunk gets its own task on the worker, so this
-//         is probably no longer helpful. Making the limit absurdly
-//         high should have the effect of disabling the code
-//         while checking if there are unexpected side effects.
-// int const GOOD_SUBCHUNK_COUNT = 20;
-int const GOOD_SUBCHUNK_COUNT = 2'000'000;
-}  // namespace
-
 namespace lsst::qserv::qproc {
 
 std::ostream& operator<<(std::ostream& os, ChunkSpec const& c) {
@@ -122,15 +108,6 @@ void normalize(ChunkSpecVector& specs) {
 ////////////////////////////////////////////////////////////////////////
 // ChunkSpec
 ////////////////////////////////////////////////////////////////////////
-ChunkSpec ChunkSpec::intersect(ChunkSpec const& cs) const {
-    ChunkSpec output(*this);
-    output.normalize();
-    ChunkSpec rhs(cs);
-    rhs.normalize();
-    output.restrict(rhs);
-    return output;
-}
-
 void ChunkSpec::restrict(ChunkSpec const& rhs) {
     if (chunkId == CHUNKID_INVALID || rhs.chunkId == CHUNKID_INVALID) {
         chunkId = CHUNKID_INVALID;
@@ -212,51 +189,6 @@ ChunkSpec ChunkSpec::makeFake(int chunkId, bool withSubChunks) {
         cs.subChunks.push_back(base + 20);
     }
     return cs;
-}
-
-////////////////////////////////////////////////////////////////////////
-// ChunkSpecFragmenter
-////////////////////////////////////////////////////////////////////////
-ChunkSpecFragmenter::ChunkSpecFragmenter(ChunkSpec const& s)
-        : _original(s), _pos(_original.subChunks.begin()) {}
-ChunkSpec ChunkSpecFragmenter::get() const {
-    ChunkSpec c;
-    c.chunkId = _original.chunkId;
-    Iter posEnd = _pos + GOOD_SUBCHUNK_COUNT;
-    Iter end = _original.subChunks.end();
-    if (posEnd >= end) {
-        posEnd = end;
-    }
-    c.subChunks.resize(posEnd - _pos);
-    std::copy(_pos, posEnd, c.subChunks.begin());
-    return c;
-}
-
-void ChunkSpecFragmenter::next() { _pos += GOOD_SUBCHUNK_COUNT; }
-
-bool ChunkSpecFragmenter::isDone() { return _pos >= _original.subChunks.end(); }
-////////////////////////////////////////////////////////////////////////
-// ChunkSpecSingle
-////////////////////////////////////////////////////////////////////////
-// precondition: !spec.subChunks.empty()
-ChunkSpecSingle::Vector ChunkSpecSingle::makeVector(ChunkSpec const& spec) {
-    Vector vector;
-    if (spec.subChunks.empty()) {
-        throw util::Bug(ERR_LOC, "Attempted subchunk spec list without subchunks.");
-    }
-    ChunkSpecSingle s;
-    s.chunkId = spec.chunkId;
-    std::vector<int>::const_iterator i;
-    for (i = spec.subChunks.begin(); i != spec.subChunks.end(); ++i) {
-        s.subChunkId = *i;
-        vector.push_back(s);
-    }
-    return vector;
-}
-
-std::ostream& operator<<(std::ostream& os, ChunkSpecSingle const& c) {
-    os << "(" << c.chunkId << "," << c.subChunkId << ")";
-    return os;
 }
 
 }  // namespace lsst::qserv::qproc

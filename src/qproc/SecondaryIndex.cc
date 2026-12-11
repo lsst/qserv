@@ -33,6 +33,7 @@
 
 // System headers
 #include <algorithm>
+#include <map>
 
 // LSST headers
 #include "lsst/log/Log.h"

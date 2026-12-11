@@ -34,6 +34,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 // LSST headers
 #include "lsst/log/Log.h"

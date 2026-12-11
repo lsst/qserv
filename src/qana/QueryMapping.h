@@ -44,7 +44,6 @@ class QueryTemplate;
 }
 namespace qproc {
 struct ChunkSpec;
-class ChunkSpecSingle;
 }  // namespace qproc
 }  // namespace lsst::qserv
 
@@ -78,7 +77,6 @@ public:
     QueryMapping();
 
     std::string apply(qproc::ChunkSpec const& s, query::QueryTemplate const& t) const;
-    std::string apply(qproc::ChunkSpecSingle const& s, query::QueryTemplate const& t) const;
 
     // Modifiers
     /// Set the DbTable(s) that will be used with the subchunk query.
