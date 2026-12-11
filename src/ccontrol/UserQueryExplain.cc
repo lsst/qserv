@@ -68,11 +68,11 @@ namespace {
 LOG_LOGGER _log = LOG_GET("lsst.qserv.ccontrol.UserQueryExplain");
 
 /// Concatenate restrictors for display
-template <typename VecPtr>
-std::string restrictorsToString(VecPtr const& restrictors) {
-    if (restrictors == nullptr || restrictors->empty()) return "none";
+template <typename DispatchVec>
+std::string dispatchToString(DispatchVec const& restrictors) {
+    if (restrictors.empty()) return "none";
     std::ostringstream os;
-    os << util::ptrPrintable(restrictors, "", "");
+    os << util::printable(restrictors, "", "");
     return os.str();
 }
 
@@ -117,8 +117,8 @@ json UserQueryExplain::_getQueryInfo() const {
     qInfo["is_chunked"] = qs.hasChunks();
     qInfo["chunks_matched"] = qs.isDummy() ? 0 : qs.getChunksSize();
 
-    qInfo["area_restrictors"] = restrictorsToString(qs.getAreaRestrictors());
-    qInfo["secidx_restrictors"] = restrictorsToString(qs.getSecIdxRestrictors());
+    qInfo["area_restrictors"] = dispatchToString(qs.getDispatchAreas());
+    qInfo["secidx_restrictors"] = dispatchToString(qs.getDispatchSecIdx());
 
     qInfo["scan_interactive"] = qs.getScanInteractive();
     auto const scanInfo = qs.getScanInfo();

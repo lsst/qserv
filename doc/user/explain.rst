@@ -43,14 +43,14 @@ The result contains these attributes:
    * - ``chunks_matched``
      - Number of chunks that matched the query; zero when coverage is empty
    * - ``area_restrictors``
-     - Spatial restrictions, or ``none``
+     - Spatial restrictions used to select chunks, or ``none``
    * - ``secidx_restrictors``
-     - Secondary index restrictions, or ``none``
+     - Secondary index restrictors used to select chunks, or ``none``
    * - ``worker_explain``
      - Result of running the worker SQL for one chunk with ``ANALYZE FORMAT=JSON``, or an
        error description. See `Worker analysis`_.
    * - ``worker_sql``
-     - SQL templates that will be sent to the workers.
+     - SQL templates that will be sent to the workers
    * - ``needs_merge``
      - Whether a merge step is required to produce final results
    * - ``merge_sql``

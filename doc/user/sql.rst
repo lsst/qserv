@@ -186,7 +186,7 @@ A filter on other coordinates will work, but will not apply chunk pruning optimi
 For SciSQL area detection, put a single region predicate in the top-level ``AND``
 conditions of ``WHERE``. Negated predicates, predicates inside ``OR``, and multiple detected
 SciSQL region predicates do not provide this single-region optimization. Use :ref:`query-explain`
-to check ``area_restrictors`` and ``chunks_matched`` rather than assuming that a spatial
+to check ``area_restrictors`` and ``chunks_matched`` to confirm that a spatial
 expression reduces chunk coverage.
 
 Aggregates and expressions
