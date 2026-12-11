@@ -70,6 +70,25 @@ struct MatchEquiJoinFixture : QueryAnaFixture {
 
 BOOST_FIXTURE_TEST_SUITE(MatchEquiJoin, MatchEquiJoinFixture)
 
+BOOST_AUTO_TEST_CASE(NullableChildUsesSubChunkPlan) {
+    qsTest.sqlConfig =
+            SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
+                                                      {{"Object", {"objectIdObjTest"}},
+                                                       {"RefObjMatch", {"objectId", "refObjectId"}},
+                                                       {"SimRefObject", {"refObjectId"}},
+                                                       {"Source", {"objectIdSourceTest"}}}}}));
+    auto spec = buildChunk100QuerySpec(
+            "SELECT o.objectIdObjTest, r.refObjectId, s.objectIdSourceTest FROM Object o "
+            "JOIN RefObjMatch m ON o.objectIdObjTest=m.objectId "
+            "JOIN SimRefObject r ON m.refObjectId=r.refObjectId "
+            "LEFT JOIN Source s ON o.objectIdObjTest=s.objectIdSourceTest");
+    BOOST_REQUIRE_EQUAL(spec->queries->getTemplates().size(), 2U);
+    BOOST_CHECK(!spec->subChunkIds.empty());
+    for (auto const& sql : spec->queries->getTemplates()) {
+        BOOST_CHECK(sql.find("`s`.`subChunkId`") == std::string::npos);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(FirstDirectorOverlap) {
     std::string stmt =
             "SELECT count(*) FROM   Object o "

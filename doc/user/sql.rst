@@ -238,8 +238,8 @@ Near-neighbor joins can use either ``scisql_angSep(...) < radius`` or
     FROM Object AS a JOIN Object AS b
       ON scisql_s2PtInCircle(a.ra, a.decl, b.ra, b.decl, 0.01) = 1
 
-The radius is a constant in degrees, and a radius larger than the available overlap cannot be
-used to request an arbitrary cross-chunk join.
+The radius is a constant in degrees. The radius is limited by how much *overlap* data is stored
+in Qserv.
 
 Ref-match joins across catalogs
 -------------------------------
@@ -377,10 +377,14 @@ Commands for creating or modifying tables are disabled. These commands include `
 To upload and manage user tables, see :ref:`http-frontend-ingest`.
 
 
-Outer joins are not supported with near-neighbor queries
---------------------------------------------------------
+Outer joins and near-neighbor predicates
+----------------------------------------
 
-Qserv does not support ``LEFT`` or ``RIGHT`` joins with near-neighbor predicates.
+Qserv does not support near-neighbor predicates in an outer join condition. For example, a
+``LEFT JOIN`` whose ``ON`` clause contains ``scisql_angSep(...)`` cannot be evaluated.
+Depending on the query and table partitioning, Qserv may be able to evaluate a query with a near-neighbor
+predicate elsewhere alongside an outer equi-join, but it is generally recommended to use an inner
+join instead, if the query can be rewritten as one.
 
 
 Repeated column names through ``*`` are not supported

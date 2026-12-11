@@ -1115,6 +1115,9 @@ RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool,
         RelationGraph tmp(*i, pool);
         g._fuse(JoinRef::CROSS, false, JoinSpec::Ptr(), tmp);
     }
+    // Track references that may be absent from an outer-join result (the NULL-supplying side).
+    auto const nullSupplying = stmt.getFromList().findNullSupplyingTables();
+    for (auto& vertex : g._vertices) vertex.nullSupplying = nullSupplying.contains(&vertex.tr);
     // Add edges for admissible join predicates extracted from the
     // WHERE clause
     if (stmt.hasWhereClause()) {

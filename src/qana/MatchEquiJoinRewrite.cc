@@ -244,6 +244,11 @@ bool tryRewritingMatchEquiJoin(SelectStmt& stmt, std::list<Vertex>& vertices,
     if (overlapRefs.size() != 1) {
         return false;
     }
+    // Leave outer joins to the subchunk planner for now. In the future, we may be able to support
+    // at least some forms of outer joins here.
+    if (std::any_of(vertices.begin(), vertices.end(), [](Vertex const& v) { return v.nullSupplying; })) {
+        return false;
+    }
     Vertex& overlapVertex = *overlapRefs.front();
     MatchTableInfo const* match = isEligible(stmt, vertices, overlapVertex);
     if (match == nullptr) {
