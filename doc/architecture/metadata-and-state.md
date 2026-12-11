@@ -64,6 +64,14 @@ objectId → (chunk, subchunk). It is built by the replication system during ing
 (`src/replica/contr/HttpDirectorIndexModule.cc`) and queried at analysis time via
 `qproc::SecondaryIndex` restrictors. See `doc/admin/director-index.rst`.
 
+Child tables do not have their own director index. Their rows are co-located with their
+director's chunk and sub-chunk. The czar assumes a child's CSS longitude/latitude columns
+places its rows there --- area restrictors on a child select chunks by those columns,
+and child spatial joins filter the child by `subChunkId`
+(see `RelationGraph::_addSubChunkFilter`). Ingest partitions children by their
+director's position, but does not currently cross-check against CSS columns, which means
+the assumption above would not hold if this convention is ever broken.
+
 ## Schema migration (smig)
 
 Each database's schema is versioned; migration scripts live in

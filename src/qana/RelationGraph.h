@@ -59,6 +59,12 @@
 /// the original table names with (sub-)chunk table names. Left and right
 /// outer joins are easily supported in the same way.
 ///
+/// Child rows and their coordinates in CSS are assumed to be co-located with
+/// their director's chunk and sub-chunk, which matches the convention used
+/// during ingest. Note that area restrictors on a child select chunks by their
+/// lat/lon, so that convention must hold or we could lose rows in those types
+/// of queries.
+///
 /// Near-neighbor Joins
 /// -------------------
 ///
@@ -637,7 +643,7 @@ public:
     bool empty() const { return _vertices.empty(); }
 
     /// `rewrite` rewrites the input query into a set of output queries.
-    void rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping);
+    void rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping, query::QueryContext const& context);
 
     void swap(RelationGraph& g);
 
@@ -663,6 +669,10 @@ private:
     void _fuse(query::JoinRef::Type joinType, bool natural, query::JoinSpec::Ptr const& joinSpec,
                RelationGraph& g);
     void _dumpGraph() const;
+
+    /// Add a subChunkId filter, unless a director already constrains the query (nullSupplying = false).
+    /// @throws QueryNotEvaluableError If no suitable child exists or the column is missing.
+    void _addSubChunkFilter(query::QueryContext const& context);
 
     // Graph validation
     bool _validate(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,

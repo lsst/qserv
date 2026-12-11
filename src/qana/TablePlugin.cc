@@ -308,7 +308,7 @@ void TablePlugin::applyPhysical(QueryPlugin::Plan& p, query::QueryContext& conte
         RelationGraph g(**i, pool, context.secIdxRestrictors, context.areaRestrictors);
         context.dispatchAreas = g.makeDispatchAreas(context.areaRestrictors);
         context.dispatchSecIdxRestrictors = g.makeDispatchSecIdxRestrictors(context.secIdxRestrictors);
-        g.rewrite(newList, *context.queryMapping);
+        g.rewrite(newList, *context.queryMapping, context);
     }
     p.dominantDbs = _dominantDbs;
     p.stmtParallel.swap(newList);

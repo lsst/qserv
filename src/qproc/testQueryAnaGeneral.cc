@@ -2600,7 +2600,8 @@ BOOST_AUTO_TEST_CASE(DirectorChildSpatialJoin) {
             "scisql_angSep(o.ra_Test, o.decl_Test, s.raObjectTest, s.declObjectTest) < 0.02";
     qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
             {{"LSST",
-              {{"Object", {"ra_Test", "decl_Test"}}, {"Source", {"raObjectTest", "declObjectTest"}}}}}));
+              {{"Object", {"ra_Test", "decl_Test"}},
+               {"Source", {"raObjectTest", "declObjectTest", "subChunkId"}}}}}));
     std::shared_ptr<QuerySession> qs = queryAnaHelper.buildQuerySession(qsTest, stmt);
     BOOST_CHECK_EQUAL(qs->getError(), "");
     std::shared_ptr<QueryContext> context = qs->dbgGetContext();
@@ -2620,7 +2621,8 @@ BOOST_AUTO_TEST_CASE(ChildFirstDirectorSecondSpatialJoin) {
             "scisql_angSep(s.raObjectTest, s.declObjectTest, o.ra_Test, o.decl_Test) < 0.02";
     qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
             {{"LSST",
-              {{"Object", {"ra_Test", "decl_Test"}}, {"Source", {"raObjectTest", "declObjectTest"}}}}}));
+              {{"Object", {"ra_Test", "decl_Test"}},
+               {"Source", {"raObjectTest", "declObjectTest", "subChunkId"}}}}}));
     std::shared_ptr<QuerySession> qs = queryAnaHelper.buildQuerySession(qsTest, stmt);
     BOOST_CHECK_EQUAL(qs->getError(), "");
     std::shared_ptr<QueryContext> context = qs->dbgGetContext();
@@ -2630,6 +2632,75 @@ BOOST_AUTO_TEST_CASE(ChildFirstDirectorSecondSpatialJoin) {
     std::string actual = queryAnaHelper.buildFirstParallelQuery();
     BOOST_CHECK(actual.find("`Subchunks_LSST_100`.`Object_100_") != std::string::npos);
     BOOST_CHECK(actual.find("`LSST`.`Source_100` AS `s`") != std::string::npos);
+}
+
+// For director-child spatial joins, the child must be the core table (no overlap).
+// Both the sub-chunk and overlap query must filter the child by subChunkId.
+BOOST_AUTO_TEST_CASE(ChildSpatialJoinSubChunkConfinement) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST",
+              {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}},
+               {"Source", {"objectIdSourceTest", "raObjectTest", "declObjectTest", "subChunkId"}}}}}));
+    for (auto const& from : {"Object o, Source s", "Source s, Object o"}) {
+        BOOST_TEST_CONTEXT(from) {
+            auto qs = queryAnaHelper.buildQuerySession(
+                    qsTest,
+                    std::string("SELECT COUNT(*) FROM ") + from +
+                            " WHERE "
+                            "scisql_angSep(o.ra_Test,o.decl_Test,s.raObjectTest,s.declObjectTest)<0.02");
+            BOOST_REQUIRE(qs->getError().empty());
+            qs->addChunk(ChunkSpec::makeFake(100, true));
+            auto templates = qs->makeQueryTemplates();
+            auto chunk = qs->buildChunkQuerySpec(templates, *qs->cQueryBegin());
+            BOOST_REQUIRE_EQUAL(chunk->queries->getTemplates().size(), 2U);
+            for (auto const& sql : chunk->queries->getTemplates()) {
+                BOOST_CHECK(sql.find("`s`.`subChunkId`=%S\007S%") != std::string::npos);
+            }
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(ChildSpatialJoinMissingSubChunkColumn) {
+    // A column belonging to another table does not establish that it exists on the child.
+    qsTest.sqlConfig =
+            SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
+                                                      {{"Object", {"ra_Test", "decl_Test", "subChunkId"}},
+                                                       {"Source", {"raObjectTest", "declObjectTest"}}}}}));
+    auto qs = queryAnaHelper.buildQuerySession(
+            qsTest,
+            "SELECT COUNT(*) FROM Object o, Source s "
+            "WHERE scisql_angSep(o.ra_Test,o.decl_Test,s.raObjectTest,s.declObjectTest)<0.02",
+            true);
+    BOOST_CHECK_EQUAL(
+            qs->getError(),
+            "AnalysisError:Sub-chunked JOINs require a subChunkId column on child table LSST.Source");
+}
+
+BOOST_AUTO_TEST_CASE(ChildKeyJoinNeedsNoSubChunkFilter) {
+    // A home-subchunk director confines key-joined children even if their stored
+    // subChunkId is absent or inconsistent. Neither inner nor outer joins need a filter.
+    for (bool hasColumn : {false, true}) {
+        std::vector<std::string> childColumns = {"objectIdSourceTest"};
+        if (hasColumn) childColumns.push_back("subChunkId");
+        qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+                {{"LSST",
+                  {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}}, {"Source", childColumns}}}}));
+        for (auto const& from :
+             {"Object a JOIN Source s ON a.objectIdObjTest=s.objectIdSourceTest, Object b",
+              "Object a LEFT JOIN Source s ON a.objectIdObjTest=s.objectIdSourceTest, Object b",
+              "Source s RIGHT JOIN Object a ON a.objectIdObjTest=s.objectIdSourceTest, Object b",
+              "Source s JOIN Object a ON a.objectIdObjTest=s.objectIdSourceTest, Object b"}) {
+            BOOST_TEST_CONTEXT(from << ", child has column: " << hasColumn) {
+                auto qs = queryAnaHelper.buildQuerySession(
+                        qsTest,
+                        std::string("SELECT COUNT(*) FROM ") + from +
+                                " WHERE scisql_angSep(a.ra_Test,a.decl_Test,b.ra_Test,b.decl_Test)<0.02");
+                BOOST_REQUIRE(qs->getError().empty());
+                auto sql = queryAnaHelper.buildFirstParallelQuery();
+                BOOST_CHECK(sql.find("subChunkId") == std::string::npos);
+            }
+        }
+    }
 }
 
 // Spatially joined pair on the NULL-extended side of a RIGHT JOIN should be rejected
@@ -2695,6 +2766,30 @@ BOOST_AUTO_TEST_CASE(OuterJoinNotSplitByOverlap) {
                 std::string::npos);
 }
 
+BOOST_AUTO_TEST_CASE(OuterJoinPreservedSideMayNeedOverlap) {
+    qsTest.sqlConfig = SqlConfig(
+            SqlConfig::MockDbTableColumns({{"LSST",
+                                            {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}},
+                                             {"Source", {"objectIdSourceTest", "subChunkId"}}}}}));
+    auto qs = queryAnaHelper.buildQuerySession(
+            qsTest,
+            "SELECT a.objectIdObjTest, c.objectIdObjTest FROM Object a JOIN Object c "
+            "ON scisql_angSep(a.ra_Test,a.decl_Test,c.ra_Test,c.decl_Test)<0.005 "
+            "LEFT JOIN Source b ON a.objectIdObjTest=b.objectIdSourceTest");
+    BOOST_REQUIRE(qs->getError().empty());
+    qs->addChunk(ChunkSpec::makeFake(100, true));
+    auto templates = qs->makeQueryTemplates();
+    auto spec = qs->buildChunkQuerySpec(templates, *qs->cQueryBegin());
+    auto const& queries = spec->queries->getTemplates();
+    BOOST_REQUIRE_EQUAL(queries.size(), 2U);
+    for (auto const& query : queries) {
+        BOOST_CHECK(query.find("`Object_100_%S\007S%` AS `a`") != std::string::npos);
+        // a confines the rows, so the NULL-supplying child gets no sub-chunk filter.
+        BOOST_CHECK(query.find("`b`.`subChunkId`") == std::string::npos);
+    }
+    BOOST_CHECK(queries[1].find("`ObjectFullOverlap_100_%S\007S%` AS `c`") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(OuterJoinNullableMatchTable) {
     NoMatchEquiJoinRewrite const noRewrite;
     qsTest.sqlConfig =
@@ -2726,6 +2821,80 @@ BOOST_AUTO_TEST_CASE(OuterJoinsNeedingOverlapRejected) {
             BOOST_CHECK_EQUAL(qs->getError(), OUTER_SPATIAL_MSG);
         }
     }
+}
+
+BOOST_AUTO_TEST_CASE(ChildCoreTableWithNullableKeyJoinedTable) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST",
+              {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}},
+               {"Source", {"objectIdSourceTest", "raObjectTest", "declObjectTest", "subChunkId"}}}}}));
+    // An optional director does not confine unmatched child rows. An optional
+    // second child must not receive a WHERE predicate that rejects its NULL rows.
+    for (auto const& from :
+         {"Source s LEFT JOIN Object d ON s.objectIdSourceTest=d.objectIdObjTest, Object o",
+          "Object d RIGHT JOIN Source s ON s.objectIdSourceTest=d.objectIdObjTest, Object o",
+          "Source s LEFT JOIN Source t ON s.objectIdSourceTest=t.objectIdSourceTest, Object o"}) {
+        BOOST_TEST_CONTEXT(from) {
+            auto qs = queryAnaHelper.buildQuerySession(
+                    qsTest,
+                    std::string("SELECT COUNT(*) FROM ") + from +
+                            " WHERE "
+                            "scisql_angSep(o.ra_Test,o.decl_Test,s.raObjectTest,s.declObjectTest)<0.02");
+            BOOST_REQUIRE(qs->getError().empty());
+            auto sql = queryAnaHelper.buildFirstParallelQuery();
+            BOOST_CHECK(sql.find("`s`.`subChunkId`=%S\007S%") != std::string::npos);
+            BOOST_CHECK(sql.find("`t`.`subChunkId`") == std::string::npos);
+            BOOST_CHECK(sql.find("`d`.`subChunkId`") == std::string::npos);
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(ChildConfinementFiltersFirstChild) {
+    // Both children have subChunkId and the key-joined sibling comes first in FROM.
+    // Only that first child is filtered.
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST",
+              {{"Object", {"ra_Test", "decl_Test"}},
+               {"Source", {"objectIdSourceTest", "raObjectTest", "declObjectTest", "subChunkId"}},
+               {"Source2", {"objectIdObjTest", "subChunkId"}}}}}));
+    auto qs = queryAnaHelper.buildQuerySession(
+            qsTest,
+            "SELECT COUNT(*) FROM Source2 t JOIN Source s "
+            "ON s.objectIdSourceTest=t.objectIdObjTest, Object o "
+            "WHERE scisql_angSep(o.ra_Test,o.decl_Test,s.raObjectTest,s.declObjectTest)<0.02");
+    BOOST_REQUIRE(qs->getError().empty());
+    auto sql = queryAnaHelper.buildFirstParallelQuery();
+    BOOST_CHECK(sql.find("`t`.`subChunkId`=%S\007S%") != std::string::npos);
+    BOOST_CHECK(sql.find("`s`.`subChunkId`") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ChildConfinementSkipsChildWithoutSubChunkId) {
+    // The first eligible child lacks subChunkId, so confinement must use the later eligible child.
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST",
+              {{"Object", {"ra_Test", "decl_Test"}},
+               {"Source", {"objectIdSourceTest", "raObjectTest", "declObjectTest"}},
+               {"Source2", {"objectIdObjTest", "subChunkId"}}}}}));
+    auto qs = queryAnaHelper.buildQuerySession(
+            qsTest,
+            "SELECT COUNT(*) FROM Source s JOIN Source2 t "
+            "ON s.objectIdSourceTest=t.objectIdObjTest, Object o "
+            "WHERE scisql_angSep(o.ra_Test,o.decl_Test,s.raObjectTest,s.declObjectTest)<0.02",
+            true);
+    BOOST_REQUIRE(qs->getError().empty());
+    auto sql = queryAnaHelper.buildFirstParallelQuery();
+    BOOST_CHECK(sql.find("`t`.`subChunkId`=%S\007S%") != std::string::npos);
+    BOOST_CHECK(sql.find("`s`.`subChunkId`") == std::string::npos);
+}
+
+// Subchunk confinement must only apply to sub-chunk plans
+BOOST_AUTO_TEST_CASE(ChildChunkOnlyPlanNeedsNoSubChunkColumn) {
+    qsTest.sqlConfig =
+            SqlConfig(SqlConfig::MockDbTableColumns({{"LSST", {{"Source", {"objectIdSourceTest"}}}}}));
+    auto qs = queryAnaHelper.buildQuerySession(qsTest, "SELECT COUNT(*) FROM Source");
+    BOOST_REQUIRE(qs->getError().empty());
+    BOOST_CHECK(!qs->dbgGetContext()->hasSubChunks());
+    BOOST_CHECK(queryAnaHelper.buildFirstParallelQuery().find("subChunkId") == std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(ChildChildSpatialJoinNotEvaluable) {
@@ -2956,7 +3125,8 @@ BOOST_AUTO_TEST_CASE(DirectorChildPtInCircleSpatialJoin) {
             "scisql_s2PtInCircle(o.ra_Test, o.decl_Test, s.raObjectTest, s.declObjectTest, 0.02) = 1";
     qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
             {{"LSST",
-              {{"Object", {"ra_Test", "decl_Test"}}, {"Source", {"raObjectTest", "declObjectTest"}}}}}));
+              {{"Object", {"ra_Test", "decl_Test"}},
+               {"Source", {"raObjectTest", "declObjectTest", "subChunkId"}}}}}));
     std::shared_ptr<QuerySession> qs = queryAnaHelper.buildQuerySession(qsTest, stmt);
     BOOST_CHECK_EQUAL(qs->getError(), "");
     std::shared_ptr<QueryContext> context = qs->dbgGetContext();

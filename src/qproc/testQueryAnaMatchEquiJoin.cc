@@ -70,6 +70,24 @@ struct MatchEquiJoinFixture : QueryAnaFixture {
 
 BOOST_FIXTURE_TEST_SUITE(MatchEquiJoin, MatchEquiJoinFixture)
 
+BOOST_AUTO_TEST_CASE(ChildCoreDoesNotRequireSubChunk) {
+    // Child-to-match join that uses the chunk-level equi-join optimization.
+    qsTest.sqlConfig =
+            SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
+                                                      {{"Source", {"objectIdSourceTest"}},
+                                                       {"RefObjMatch", {"objectId", "refObjectId"}},
+                                                       {"SimRefObject", {"refObjectId"}}}}}));
+    auto spec = buildChunk100QuerySpec(
+            "SELECT COUNT(*) FROM Source s JOIN RefObjMatch m ON s.objectIdSourceTest=m.objectId "
+            "JOIN SimRefObject r ON m.refObjectId=r.refObjectId");
+    BOOST_REQUIRE_EQUAL(spec->queries->getTemplates().size(), 2U);
+    BOOST_CHECK(spec->subChunkIds.empty());
+    for (auto const& sql : spec->queries->getTemplates()) {
+        BOOST_CHECK(sql.find("`s`.`subChunkId`") == std::string::npos);
+        BOOST_CHECK(sql.find("%S\007S%") == std::string::npos);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(NullableChildUsesSubChunkPlan) {
     qsTest.sqlConfig =
             SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
