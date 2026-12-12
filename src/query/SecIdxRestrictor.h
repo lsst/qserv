@@ -30,6 +30,7 @@
 #define LSST_QSERV_QUERY_SECIDXRESTRICTOR_H
 
 // System headers
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -64,6 +65,14 @@ public:
 
     virtual std::shared_ptr<query::ColumnRef const> getSecIdxColumnRef() const = 0;
 
+    /// @brief Get the source column reference.
+    /// @see _sourceColumnRef
+    std::shared_ptr<ColumnRef const> getSourceColumnRef() const { return _sourceColumnRef; }
+
+    /// @brief Set the source column reference.
+    /// @see _sourceColumnRef
+    void setSourceColumnRef(std::shared_ptr<ColumnRef const> const& column) { _sourceColumnRef = column; }
+
     virtual std::string getSecIdxLookupQuery(std::string const& secondaryIndexDb,
                                              std::string const& secondaryIndexTable,
                                              std::string const& chunkColumn,
@@ -84,7 +93,22 @@ protected:
      * least make sure that typeid(this) == typeid(rhs) before calling isEqual.
      */
     virtual bool isEqual(const SecIdxRestrictor& rhs) const = 0;
+
+private:
+    /// @brief Table + column ref this restrictor applies to. `RelationGraph` uses this to choose the query's
+    /// core table and to determine whether the table is read with or without overlap.
+    std::shared_ptr<ColumnRef const> _sourceColumnRef;
 };
+
+/// @brief encapsulates a secondary index restrictor plus dilation needed for partition selection.
+struct DispatchSecIdx {
+    std::shared_ptr<SecIdxRestrictor> restrictor;
+    /// Degrees to dilate sub-chunks by; 0 for none. E.g., if a join allows matching subchunks 0.01 degrees
+    /// away, then we dilate by 0.01 and dispatch to all subchunks that overlap.
+    double dilationDeg = 0.0;
+};
+
+std::ostream& operator<<(std::ostream& os, DispatchSecIdx const& secIdx);
 
 class SecIdxCompRestrictor : public SecIdxRestrictor {
 public:

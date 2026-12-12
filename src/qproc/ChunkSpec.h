@@ -25,15 +25,13 @@
 /**
  * @file
  *
- * @brief ChunkSpec, ChunkSpecFragmenter, and ChunkSpecSingle declarations
+ * @brief ChunkSpec declarations
  *
  * @author Daniel L. Wang, SLAC
  */
 
 // System headers
 #include <ostream>
-#include <list>
-#include <map>
 #include <vector>
 
 // Qserv headers
@@ -57,12 +55,11 @@ public:
     /// Subchunks of interest; empty indicates all subchunks are involved.
     Int32Vector subChunks;
 
-    /// @return the intersection with the chunk.
-    /// If both ChunkSpecs have non-empty subChunks, but do not intersect,
-    /// chunkId is set to be invalid (-1)
-    ChunkSpec intersect(ChunkSpec const& cs) const;
     /// Restrict the existing ChunkSpec to contain no more than another
-    /// (in-place intersection). Both must be normalized.
+    /// (in-place intersection). Both must be normalized and have the same chunkId.
+    /// An empty subChunks list means all subchunks, so restricting by an empty
+    /// list changes nothing. If either is invalid, or the two lists share no
+    /// subchunks, the result is invalid (chunkId == CHUNKID_INVALID, no subchunks).
     void restrict(ChunkSpec const& cs);
     /// Merge another ChunkSpec with the same chunkId, assuming both are
     /// normalized. *this remains normalized upon completion.
@@ -78,44 +75,15 @@ public:
 std::ostream& operator<<(std::ostream& os, ChunkSpec const& c);
 
 typedef std::vector<ChunkSpec> ChunkSpecVector;
-typedef std::map<int, ChunkSpec> ChunkSpecMap;
 
 /// Compute an intersection, assuming both dest and a are sorted and minimized.
 void intersectSorted(ChunkSpecVector& dest, ChunkSpecVector const& a);
 
-/// ChunkSpecVector intersection.
-/// Computes ChunkSpecVector intersection, overwriting dest with the result.
+/// @return intersection of `a` and `b`
 ChunkSpecVector intersect(ChunkSpecVector const& a, ChunkSpecVector const& b);
 
 /// Merge and eliminate duplicates.
 void normalize(ChunkSpecVector& specs);
-
-/// An iterating fragmenter to reduce the number of subChunkIds per ChunkSpec
-/// TODO:UJ Fragmenting the the Jobs probably no longer makes sense, see
-///         `GOOD_SUBCHUNK_COUNT` definition.
-class ChunkSpecFragmenter {
-public:
-    ChunkSpecFragmenter(ChunkSpec const& s);
-    ChunkSpec get() const;
-    void next();
-    bool isDone();
-
-private:
-    typedef std::vector<int32_t>::const_iterator Iter;
-    ChunkSpec _original;
-    Iter _pos;
-};
-/// A specification of ChunkSpec with only one subChunk
-/// TODO: Consider renaming this. (SubChunkSpec?)
-class ChunkSpecSingle {
-public:
-    typedef std::vector<ChunkSpecSingle> Vector;
-    ChunkSpecSingle() : chunkId(-1), subChunkId(-1) {}
-    int32_t chunkId;
-    int32_t subChunkId;
-    static Vector makeVector(ChunkSpec const& spec);
-};
-std::ostream& operator<<(std::ostream& os, ChunkSpecSingle const& c);
 
 }  // namespace lsst::qserv::qproc
 

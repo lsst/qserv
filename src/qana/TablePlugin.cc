@@ -288,26 +288,24 @@ void TablePlugin::applyLogical(query::SelectStmt& stmt, query::QueryContext& con
 }
 
 void TablePlugin::applyPhysical(QueryPlugin::Plan& p, query::QueryContext& context) {
+    if (p.stmtParallel.size() != 1 || !p.stmtParallel.front()) {
+        throw AnalysisBug("TablePlugin requires one parallel input statement");
+    }
     TableInfoPool pool(context.defaultDb, *context.css);
     if (!context.queryMapping) {
         context.queryMapping = std::make_shared<QueryMapping>();
     }
 
-    if ((not p.stmtParallel.empty()) && p.stmtParallel.front() != nullptr) {
-        auto stmt = p.stmtParallel.front();
-        p.stmtPreFlight = std::make_shared<query::SelectStmt>(stmt->getSelectList().clone(),
-                                                              stmt->getFromList().clone());
-        LOGS(_log, LOG_LVL_TRACE,
-             "set local worker query:" << p.stmtPreFlight->getQueryTemplate().sqlFragment());
-    }
+    auto const& stmt = p.stmtParallel.front();
+    p.stmtPreFlight =
+            std::make_shared<query::SelectStmt>(stmt->getSelectList().clone(), stmt->getFromList().clone());
+    LOGS(_log, LOG_LVL_TRACE, "set local worker query:" << p.stmtPreFlight->getQueryTemplate().sqlFragment());
 
-    // Process each entry in the parallel select statement set.
-    typedef SelectStmtPtrVector::iterator Iter;
     SelectStmtPtrVector newList;
-    for (Iter i = p.stmtParallel.begin(), e = p.stmtParallel.end(); i != e; ++i) {
-        RelationGraph g(**i, pool);
-        g.rewrite(newList, *context.queryMapping);
-    }
+    RelationGraph g(*stmt, pool, context.secIdxRestrictors, context.areaRestrictors);
+    context.dispatchAreas = g.makeDispatchAreas(context.areaRestrictors);
+    context.dispatchSecIdx = g.makeDispatchSecIdx(context.secIdxRestrictors);
+    g.rewrite(newList, *context.queryMapping, context);
     p.dominantDbs = _dominantDbs;
     p.stmtParallel.swap(newList);
 }

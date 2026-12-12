@@ -74,12 +74,6 @@ public:
         }
         _initMap(m);
     }
-    Mapping(QueryMapping::ParameterMap const& m, qproc::ChunkSpecSingle const& s) {
-        _chunkString = boost::lexical_cast<std::string>(s.chunkId);
-        _subChunkString = boost::lexical_cast<std::string>(s.subChunkId);
-        _subChunks.push_back(s.subChunkId);
-        _initMap(m);
-    }
     virtual ~Mapping() {}
 
     query::QueryTemplate::Entry::Ptr mapEntry(query::QueryTemplate::Entry const& e) const override {
@@ -144,12 +138,6 @@ private:
 QueryMapping::QueryMapping() {}
 
 std::string QueryMapping::apply(qproc::ChunkSpec const& s, query::QueryTemplate const& t) const {
-    Mapping m(_subs, s);
-    std::string str = t.generate(m);
-    return str;
-}
-
-std::string QueryMapping::apply(qproc::ChunkSpecSingle const& s, query::QueryTemplate const& t) const {
     Mapping m(_subs, s);
     std::string str = t.generate(m);
     return str;

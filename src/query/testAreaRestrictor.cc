@@ -22,6 +22,8 @@
  */
 
 // System headers
+#include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -71,6 +73,16 @@ BOOST_AUTO_TEST_CASE(PolyRender) {
     BOOST_CHECK_EQUAL(restrictor3.sqlFragment(), "qserv_areaspec_poly(1,2,3,4,5,6)");
     auto restrictor4 = AreaRestrictorPoly({"1", "2", "3", "4", "5", "6", "7", "8"});
     BOOST_CHECK_EQUAL(restrictor4.sqlFragment(), "qserv_areaspec_poly(1,2,3,4,5,6,7,8)");
+}
+
+BOOST_AUTO_TEST_CASE(DispatchAreaRender) {
+    auto restrictor = std::make_shared<AreaRestrictorCircle>("1", "2", "3");
+    std::ostringstream local;
+    local << DispatchArea{restrictor, 0.0};
+    BOOST_CHECK_EQUAL(local.str(), "qserv_areaspec_circle(1,2,3)");
+    std::ostringstream dilated;
+    dilated << DispatchArea{restrictor, 0.02};
+    BOOST_CHECK_EQUAL(dilated.str(), "qserv_areaspec_circle(1,2,3) dilated by 0.02 deg");
 }
 
 BOOST_AUTO_TEST_CASE(BoxIncorrectParams) {

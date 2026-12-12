@@ -104,9 +104,19 @@ public:
     query::AreaRestrictorVecPtr getAreaRestrictors() const;
 
     /**
+     * @brief Get the area restrictors used for chunk selection (with their dilation)
+     */
+    query::DispatchAreaVec const& getDispatchAreas() const;
+
+    /**
      * @brief Get the Secondary Index Restrictors
      */
     query::SecIdxRestrictorVecPtr getSecIdxRestrictors() const;
+
+    /**
+     * @brief Get Secondary Index Restrictors for chunk selection (with their dilation)
+     */
+    query::DispatchSecIdxVec const& getDispatchSecIdx() const;
 
     void addChunk(ChunkSpec const& cs);
     void setDummy();

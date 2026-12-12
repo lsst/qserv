@@ -59,6 +59,12 @@
 /// the original table names with (sub-)chunk table names. Left and right
 /// outer joins are easily supported in the same way.
 ///
+/// Child rows and their coordinates in CSS are assumed to be co-located with
+/// their director's chunk and sub-chunk, which matches the convention used
+/// during ingest. Note that area restrictors on a child select chunks by their
+/// lat/lon, so that convention must hold or we could lose rows in those types
+/// of queries.
+///
 /// Near-neighbor Joins
 /// -------------------
 ///
@@ -155,6 +161,14 @@
 ///
 /// For now, Qserv does not support LEFT or RIGHT joins with near-neighbor
 /// predicates.
+///
+/// Outer equi-joins have the same issue if the director on the null-supplying
+/// side needs overlap. For `A LEFT JOIN B`, reading B's subchunk and overlap
+/// tables in separate queries can produce "false negatives": one returns a
+/// match, but the other returns extra NULL results. Qserv therefore selects a
+/// plan where null-supplying directors need no overlap, and rejects the query
+/// if that is not possible (see Vertex::nullSupplying). Null-supplying tables
+/// are determined from the join types alone.
 ///
 /// Match Table Joins
 /// -----------------
@@ -552,6 +566,9 @@ struct Vertex {
     /// of the table referenced by `tr`. This member is used during query
     /// validation and rewriting.
     double overlap;
+    /// True if this table reference is the null-supplying side of an outer join, e.g., in `A LEFT JOIN B`, B
+    /// is null-supplying because its columns are filled with NULL when no B row matches.
+    bool nullSupplying = false;
     /// `edges` is the set of edges incident to this vertex, implemented
     /// as a sorted vector. It will contain at most one edge to another
     /// vertex in the relation graph, and will never contain a loop.
@@ -611,13 +628,21 @@ public:
 
     /// This constructor creates a relation graph from a query.
     /// If the query is not evaluable, an exception is thrown.
-    RelationGraph(query::SelectStmt& stmt, TableInfoPool& pool);
+    RelationGraph(query::SelectStmt& stmt, TableInfoPool& pool,
+                  query::SecIdxRestrictorVecPtr secIdxRestrictors = nullptr,
+                  query::AreaRestrictorVecPtr areaRestrictors = nullptr);
+
+    /// @brief Determines which secondary index restrictors can be used for chunk selection + dispatch
+    query::DispatchSecIdxVec makeDispatchSecIdx(query::SecIdxRestrictorVecPtr const& restrictors) const;
+
+    /// @brief Determines which area restrictors can be used for chunk selection + dispatch
+    query::DispatchAreaVec makeDispatchAreas(query::AreaRestrictorVecPtr const& restrictors) const;
 
     /// `empty` returns `true` if this graph has no vertices.
     bool empty() const { return _vertices.empty(); }
 
     /// `rewrite` rewrites the input query into a set of output queries.
-    void rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping);
+    void rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping, query::QueryContext const& context);
 
     void swap(RelationGraph& g);
 
@@ -644,8 +669,13 @@ private:
                RelationGraph& g);
     void _dumpGraph() const;
 
+    /// Add a subChunkId filter, unless a director already constrains the query (nullSupplying = false).
+    /// @throws QueryNotEvaluableError If no suitable child exists or the column is missing.
+    void _addSubChunkFilter(query::QueryContext const& context);
+
     // Graph validation
-    bool _validate();
+    bool _validate(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,
+                   query::AreaRestrictorVecPtr const& areaRestrictors);
 };
 
 }  // namespace lsst::qserv::qana

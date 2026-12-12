@@ -63,6 +63,17 @@ key), the czar avoids querying every chunk by consulting the *director index*: a
 objectId → (chunk, subchunk). It is built by the replication system during ingest
 (`src/replica/contr/HttpDirectorIndexModule.cc`) and queried at analysis time via
 `qproc::SecondaryIndex` restrictors. See `doc/admin/director-index.rst`.
+When the restricted table is read with overlap, `IndexMap::getChunks` widens
+each sub-chunk by the amount of overlap to ensure we reach matching rows that
+may be in neighboring partitions.
+
+Child tables do not have their own director index. Their rows are co-located with their
+director's chunk and sub-chunk. The czar assumes a child's CSS longitude/latitude columns
+places its rows there --- area restrictors on a child select chunks by those columns,
+and child spatial joins filter the child by `subChunkId`
+(see `RelationGraph::_addSubChunkFilter`). Ingest partitions children by their
+director's position, but does not currently cross-check against CSS columns, which means
+the assumption above would not hold if this convention is ever broken.
 
 ## Schema migration (smig)
 

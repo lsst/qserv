@@ -34,6 +34,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 // LSST headers
 #include "lsst/log/Log.h"
@@ -44,6 +45,7 @@
 #include "qana/TableInfoPool.h"
 
 #include "query/AndTerm.h"
+#include "query/AreaRestrictor.h"
 #include "query/BoolFactor.h"
 #include "query/ColumnRef.h"
 #include "query/CompPredicate.h"
@@ -52,6 +54,7 @@
 #include "query/OrTerm.h"
 #include "query/QueryContext.h"
 #include "query/QueryTemplate.h"
+#include "query/SecIdxRestrictor.h"
 #include "query/SelectList.h"
 #include "query/SelectStmt.h"
 #include "query/ValueExpr.h"
@@ -986,6 +989,28 @@ bool isEvaluable(std::list<Vertex> const& vertices) {
     return true;
 }
 
+/// @return `true` if the plan stays within the overlap limit and can avoid duplicate rows.
+bool isSubChunkable(std::list<Vertex> const& vertices) {
+    size_t numOverlap = 0;
+    bool confined = false;
+    for (auto const& v : vertices) {
+        if (v.info->kind == TableInfo::DIRECTOR && v.overlap > 0.0) ++numOverlap;
+        if (!v.nullSupplying && v.overlap == 0.0 &&
+            (v.info->kind == TableInfo::DIRECTOR || v.info->kind == TableInfo::CHILD)) {
+            confined = true;
+        }
+    }
+    if (numOverlap > RelationGraph::MAX_TABLE_REFS_WITH_OVERLAP) return false;
+    return numOverlap == 0 || confined;
+}
+
+/// @return `true` if no director on an outer join's null-supplying side needs overlap.
+bool isOuterJoinSafe(std::list<Vertex> const& vertices) {
+    return std::none_of(vertices.begin(), vertices.end(), [](Vertex const& v) {
+        return v.nullSupplying && v.info->kind == TableInfo::DIRECTOR && v.overlap != 0.0;
+    });
+}
+
 /// `resetVertices` sets the required overlap of all graph vertices to ∞.
 void resetVertices(std::list<Vertex>& vertices) {
     LOGS(_log, LOG_LVL_TRACE, __FUNCTION__);
@@ -999,32 +1024,78 @@ void resetVertices(std::list<Vertex>& vertices) {
 
 /// `_validate` searches for a graph traversal that proves the input query
 /// is evaluable.
-bool RelationGraph::_validate() {
+bool RelationGraph::_validate(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,
+                              query::AreaRestrictorVecPtr const& areaRestrictors) {
     LOGS(_log, LOG_LVL_TRACE, __FUNCTION__);
-    size_t numStarts = 0;
-    for (Vertex& vtx : _vertices) {
-        if (vtx.info->kind != TableInfo::MATCH) {
-            ++numStarts;
-            resetVertices(_vertices);
-            computeMinimumOverlap(vtx);
-            if (isEvaluable(_vertices)) {
-                return true;
-            }
-            // At least one vertex still has infinite required overlap, so
-            // the graph is disconnected or too much overlap is required.
-            // Try again with another starting vertex.
+    // Prefer index-restricted tables, then area-restricted tables, then the rest.
+    std::vector<Vertex*> starts;
+    auto addCandidate = [&](Vertex* vertex) {
+        if (vertex->info->kind != TableInfo::MATCH &&
+            std::find(starts.begin(), starts.end(), vertex) == starts.end()) {
+            starts.push_back(vertex);
+        }
+    };
+    auto addCandidatesForColumn = [&](query::ColumnRef const& source) {
+        for (auto* vertex : _map.find(source)) {
+            addCandidate(vertex);
+        }
+    };
+
+    if (secIdxRestrictors) {
+        for (auto const& restrictor : *secIdxRestrictors) {
+            if (auto const source = restrictor->getSourceColumnRef()) addCandidatesForColumn(*source);
         }
     }
-    if (numStarts == 0) {
-        // If the input query involves only unpartitioned tables, or just a
-        // single match table, it can be evaluated. If it involves more than
-        // one match table, its relation graph must be disconnected.
+    if (areaRestrictors) {
+        for (auto const& restrictor : *areaRestrictors) {
+            for (auto const& source : restrictor->getSourceColumnRefs()) {
+                if (source) addCandidatesForColumn(*source);
+            }
+        }
+    }
+    for (auto& vertex : _vertices) {
+        addCandidate(&vertex);
+    }
+
+    // Try candidates in the order above. Returning here takes the first plan that passes all three checks.
+    bool splitsOuterJoin = false;
+    Vertex* fallback = nullptr;
+    for (auto* start : starts) {
+        resetVertices(_vertices);
+        computeMinimumOverlap(*start);
+
+        if (!isEvaluable(_vertices)) continue;
+
+        if (!isOuterJoinSafe(_vertices)) {
+            splitsOuterJoin = true;
+            continue;
+        }
+
+        if (isSubChunkable(_vertices)) return true;
+
+        if (fallback == nullptr) fallback = start;
+    }
+    if (fallback != nullptr) {
+        // No candidate passed. Restore the first that passed our locality and outer join checks and let
+        // rewrite() handle this (if possible).
+        resetVertices(_vertices);
+        computeMinimumOverlap(*fallback);
+        return true;
+    }
+    if (splitsOuterJoin) {
+        throw QueryNotEvaluableError("Cannot safely evaluate this combination of outer and spatial joins");
+    }
+    if (starts.empty()) {
+        // Accept an empty graph or one match table (two vertices)
         return _vertices.empty() || _vertices.size() == 2;
     }
     return false;
 }
 
-RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool) : _query(&stmt) {
+RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool,
+                             query::SecIdxRestrictorVecPtr secIdxRestrictors,
+                             query::AreaRestrictorVecPtr areaRestrictors)
+        : _query(&stmt) {
     LOGS(_log, LOG_LVL_TRACE, "RelationGraph ctor: stmt=" << stmt.getQueryTemplate());
 
     // Check that at least one thing is being selected.
@@ -1045,6 +1116,9 @@ RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool) : _query(&st
         RelationGraph tmp(*i, pool);
         g._fuse(JoinRef::CROSS, false, JoinSpec::Ptr(), tmp);
     }
+    // Track references that may be absent from an outer-join result (the NULL-supplying side).
+    auto const nullSupplying = stmt.getFromList().findNullSupplyingTables();
+    for (auto& vertex : g._vertices) vertex.nullSupplying = nullSupplying.contains(&vertex.tr);
     // Add edges for admissible join predicates extracted from the
     // WHERE clause
     if (stmt.hasWhereClause()) {
@@ -1061,7 +1135,7 @@ RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool) : _query(&st
 
     g._dumpGraph();
 
-    if (!g._validate()) {
+    if (!g._validate(secIdxRestrictors, areaRestrictors)) {
         throw QueryNotEvaluableError(
                 "Query involves partitioned table joins that Qserv does not "
                 "know how to evaluate using only partition-local data");
@@ -1070,9 +1144,113 @@ RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool) : _query(&st
     swap(g);
 }
 
+query::DispatchSecIdxVec RelationGraph::makeDispatchSecIdx(
+        query::SecIdxRestrictorVecPtr const& restrictors) const {
+    query::DispatchSecIdxVec local;
+    query::DispatchSecIdxVec dilated;
+    if (!restrictors) return local;
+    for (auto const& restrictor : *restrictors) {
+        auto const source = restrictor->getSourceColumnRef();
+        auto const* vertices = source ? &_map.find(*source) : nullptr;
+        if (vertices == nullptr || vertices->empty()) {
+            LOGS(_log, LOG_LVL_WARN,
+                 "Secondary index restrictor without a table reference ignored: " << *restrictor);
+            continue;
+        }
+
+        double radius = 0.0;
+        for (auto const* vertex : *vertices) radius = std::max(radius, vertex->overlap);
+        if (std::isinf(radius)) {
+            LOGS(_log, LOG_LVL_WARN,
+                 "Secondary index restrictor on an unreachable table reference ignored: " << *restrictor);
+            continue;
+        }
+        if (radius == 0.0) {
+            local.push_back({restrictor, 0.0});
+        } else {
+            dilated.push_back({restrictor, radius});
+        }
+    }
+
+    if (!local.empty()) {
+        // already selects all the partitions we need
+        return local;
+    }
+    return dilated;
+}
+
+query::DispatchAreaVec RelationGraph::makeDispatchAreas(
+        query::AreaRestrictorVecPtr const& restrictors) const {
+    query::DispatchAreaVec areas;
+    if (!restrictors) return areas;
+    for (auto const& restrictor : *restrictors) {
+        double radius = std::numeric_limits<double>::infinity();
+        for (auto const& source : restrictor->getSourceColumnRefs()) {
+            if (!source) continue;
+            auto const& vertices = _map.find(*source);
+            if (vertices.empty()) continue;
+            // One column ref can map to multiple vertices. We use the largest required overlap we find.
+            double sourceRadius = 0.0;
+            for (auto* vertex : vertices) sourceRadius = std::max(sourceRadius, vertex->overlap);
+            // Update radius with the tightest bound we've found thus far.
+            radius = std::min(radius, sourceRadius);
+        }
+        if (std::isinf(radius)) {
+            LOGS(_log, LOG_LVL_WARN, "Area restrictor without a table reference ignored: " << *restrictor);
+            continue;
+        }
+        areas.push_back({restrictor, radius});
+    }
+    return areas;
+}
+
 void RelationGraph::_dumpGraph() const { dumpGraph(_vertices); }
 
-void RelationGraph::rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping) {
+void RelationGraph::_addSubChunkFilter(QueryContext const& context) {
+    for (auto const& vertex : _vertices) {
+        if (!vertex.nullSupplying && vertex.info->kind == TableInfo::DIRECTOR && vertex.overlap == 0.0) {
+            // A director with no required overlap (and nullSupplying = false) doesn't need a child filter.
+            return;
+        }
+    }
+
+    // Find a non-null-supplying child with no required overlap and a subChunkId column.
+    Vertex const* child = nullptr;
+    Vertex const* childWithoutSubChunkId = nullptr;
+    std::shared_ptr<ColumnRef> column;
+    for (auto const& vertex : _vertices) {
+        if (vertex.nullSupplying || vertex.info->kind != TableInfo::CHILD || vertex.overlap != 0.0) continue;
+        auto candidate = std::make_shared<ColumnRef>("", "", vertex.tr.getAlias(), SUB_CHUNK_COLUMN);
+        if (context.getTableRefMatch(candidate)) {
+            child = &vertex;
+            column = candidate;
+            break;
+        }
+        if (childWithoutSubChunkId == nullptr) childWithoutSubChunkId = &vertex;
+    }
+    if (child == nullptr && childWithoutSubChunkId == nullptr) {
+        // If we allow this, we could end up with duplicates in the results.
+        throw QueryNotEvaluableError("Sub-chunked JOINs require non-null-supplying director or child table");
+    }
+    if (child == nullptr) {
+        throw QueryNotEvaluableError("Sub-chunked JOINs require a subChunkId column on child table " +
+                                     childWithoutSubChunkId->info->database + "." +
+                                     childWithoutSubChunkId->info->table);
+    }
+
+    // Add the filter.
+    auto pred = std::make_shared<CompPredicate>();
+    pred->left = query::ValueExpr::newSimple(ValueFactor::newColumnRefFactor(column));
+    pred->op = CompPredicate::EQUALS_OP;
+    pred->right = query::ValueExpr::newSimple(ValueFactor::newConstFactor(SUBCHUNK_TAG));
+    auto factor = std::make_shared<BoolFactor>();
+    factor->_terms.push_back(pred);
+    if (!_query->hasWhereClause()) _query->setWhereClause(std::make_shared<query::WhereClause>());
+    _query->getWhereClause().prependAndTerm(factor);
+}
+
+void RelationGraph::rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping,
+                            QueryContext const& context) {
     LOGS(_log, LOG_LVL_TRACE, __FUNCTION__);
     typedef std::list<Vertex>::iterator ListIter;
 
@@ -1124,6 +1302,8 @@ void RelationGraph::rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping)
                 "Query contains too many table "
                 "references that require overlap");
     }
+
+    _addSubChunkFilter(context);
 
     // Rewrite director table references not requiring overlap as their
     // corresponding sub-chunk templates, and record the names of all
