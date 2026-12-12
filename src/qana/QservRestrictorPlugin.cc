@@ -37,6 +37,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <unordered_set>
 
 // Third-party headers
 #include "boost/algorithm/string/predicate.hpp"  // for iequals
@@ -77,29 +78,37 @@ LOG_LOGGER _log = LOG_GET("lsst.qserv.qana.QservRestrictorPlugin");
 /// RestrictorEntry is a class to contain information about chunked tables.
 struct RestrictorEntry {
     RestrictorEntry(std::string const& alias_, StringPair const& chunkColumns_,
-                    std::string const& secIndexColumn_)
-            : alias(alias_), chunkColumns(chunkColumns_), secIndexColumn(secIndexColumn_) {}
+                    std::string const& secIndexColumn_, bool nullSupplying_)
+            : alias(alias_),
+              chunkColumns(chunkColumns_),
+              secIndexColumn(secIndexColumn_),
+              nullSupplying(nullSupplying_) {}
     std::string const alias;  //< The alias of the chunked table.
     StringPair const chunkColumns;
     std::string const secIndexColumn;
+    /// `true` if this table is involved in an outer join and its columns will be filled with NULL in rows
+    /// with no match.
+    bool nullSupplying;
 };
 
-typedef std::pair<std::string, std::string> StringPair;
-typedef std::deque<RestrictorEntry> RestrictoryEntryList;
+typedef std::deque<RestrictorEntry> RestrictorEntryList;
 
-class GetTable : public query::TableRef::Func {
+/// Adds a RestrictorEntry for each chunked table in a FROM list (including tables reached through JOINs)
+class RestrictorEntryCollector {
 public:
-    GetTable(css::CssAccess& css, RestrictoryEntryList& chunkedTables)
-            : _css(css), _chunkedTables(chunkedTables) {}
+    RestrictorEntryCollector(css::CssAccess& css, RestrictorEntryList& chunkedTables,
+                             std::unordered_set<query::TableRef const*> const& nullSupplying)
+            : _css(css), _chunkedTables(chunkedTables), _nullSupplying(nullSupplying) {}
 
-    void operator()(query::TableRef::Ptr t) {
-        // FIXME: Modify so we can use TableRef::apply()
+    void operator()(query::TableRef::Ptr const& t) {
         if (!t) {
-            throw qana::AnalysisBug("NULL TableRefN::Ptr");
+            throw qana::AnalysisBug("NULL TableRef::Ptr");
         }
-        (*this)(*t);
+        _addChunkedTables(*t);
     }
-    virtual void operator()(query::TableRef& t) {
+
+private:
+    void _addChunkedTables(query::TableRef& t) {
         std::string const& db = t.getDb();
         std::string const& table = t.getTable();
 
@@ -107,26 +116,30 @@ public:
             throw qana::AnalysisError("Invalid db/table:" + db + "." + table);
         }
         css::PartTableParams const& partParam = _css.getPartTableParams(db, table);
-        // Is table chunked?
-        if (!partParam.isChunked()) {
-            return;  // Do nothing for non-chunked tables
+        if (partParam.isChunked()) {
+            // Now save an entry for WHERE clause processing.
+            std::string alias = t.getAlias();
+            if (alias.empty()) {
+                // For now, only accept aliased tablerefs (should have been done earlier)
+                throw qana::AnalysisBug("Unexpected unaliased table reference");
+            }
+            std::vector<std::string> pCols = partParam.partitionCols();
+            RestrictorEntry se(alias, StringPair(pCols[0], pCols[1]), pCols[2], _nullSupplying.contains(&t));
+            _chunkedTables.push_back(se);
         }
-        // Now save an entry for WHERE clause processing.
-        std::string alias = t.getAlias();
-        if (alias.empty()) {
-            // For now, only accept aliased tablerefs (should have
-            // been done earlier)
-            throw qana::AnalysisBug("Unexpected unaliased table reference");
-        }
-        std::vector<std::string> pCols = partParam.partitionCols();
-        RestrictorEntry se(alias, StringPair(pCols[0], pCols[1]), pCols[2]);
-        _chunkedTables.push_back(se);
+
         for (auto const& joinRef : t.getJoins()) {
-            (*this)(joinRef->getRight());
+            auto const right = joinRef->getRight();
+            if (!right) {
+                throw qana::AnalysisBug("NULL joined TableRef");
+            }
+
+            _addChunkedTables(*right);
         }
     }
     css::CssAccess& _css;
-    RestrictoryEntryList& _chunkedTables;
+    RestrictorEntryList& _chunkedTables;
+    std::unordered_set<query::TableRef const*> const& _nullSupplying;
 };
 
 /**
@@ -428,9 +441,10 @@ void addScisqlRestrictors(std::vector<std::shared_ptr<query::AreaRestrictor>> co
     if (areaRestrictors.empty()) return;
 
     auto const& tableList = fromList.getTableRefList();
-    RestrictoryEntryList chunkedTables;
-    GetTable gt(*context.css, chunkedTables);
-    std::for_each(tableList.begin(), tableList.end(), gt);
+    RestrictorEntryList chunkedTables;
+    auto const nullSupplying = fromList.findNullSupplyingTables();
+    RestrictorEntryCollector collector(*context.css, chunkedTables, nullSupplying);
+    std::for_each(tableList.begin(), tableList.end(), collector);
     // chunkedTables is now populated with a RestrictorEntry for each table in the FROM list that is chunked.
     if (chunkedTables.empty()) {
         throw qana::AnalysisError("Spatial restrictor without partitioned table.");
@@ -441,9 +455,23 @@ void addScisqlRestrictors(std::vector<std::shared_ptr<query::AreaRestrictor>> co
     // condition for each chunked table.
     for (auto const& areaRestrictor : areaRestrictors) {
         for (auto const& chunkedTable : chunkedTables) {
+            // Adding a WHERE predicate to a NULL-supplying table would turn an outer join into an inner join
+            if (chunkedTable.nullSupplying) continue;
+
+            // The table must have spatial columns for the restrictor to work
+            if (chunkedTable.chunkColumns.first.empty() || chunkedTable.chunkColumns.second.empty()) continue;
+
             newTerm->_terms.push_back(
                     areaRestrictor->asSciSqlFactor(chunkedTable.alias, chunkedTable.chunkColumns));
         }
+    }
+    if (newTerm->_terms.empty()) {
+        if (std::ranges::all_of(chunkedTables, &RestrictorEntry::nullSupplying)) {
+            throw qana::AnalysisError(
+                    "qserv_areaspec_* cannot apply to the right side of a LEFT JOIN "
+                    "or left side of a RIGHT JOIN.");
+        }
+        throw qana::AnalysisError("qserv_areaspec_* requires a partitioned table with spatial columns.");
     }
     LOGS(_log, LOG_LVL_TRACE,
          "for restrictors: " << util::printable(areaRestrictors) << " adding: " << newTerm);

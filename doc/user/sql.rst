@@ -13,10 +13,9 @@ standard SQL query language with a few restrictions described below. These restr
 Qserv to rewrite general SQL queries into distributed equivalents that operate in parallel over a cluster of
 compute resources.
 
-Qserv supports a subset of SQL with MySQL/MariaDB syntax. A query must also be executable using
-the catalog's partitioning and Qserv's distributed execution rules; accepting a query's syntax
-does not guarantee that Qserv can execute it. The simplest way to look at it is to treat it as a MySQL database
-server, modulo restrictions and extensions described in this document.
+Qserv supports a subset of SQL with MySQL/MariaDB syntax. A query must also be executable using the catalog's
+partitioning and Qserv's distributed execution rules. The simplest way to look at it is to treat it as a MySQL
+database server, modulo restrictions and extensions described in this document.
 
 If you run into any syntax that this manual fails to document, please report it to the Qserv developers.
 
@@ -267,13 +266,15 @@ Spatial filtering and chunk selection
 
 Use ``qserv_areaspec_*`` or a recognized SciSQL spatial predicate when you want Qserv to select
 chunks by region. Comparisons such as ``ra BETWEEN ... AND ...`` combined with a declination
-range filter rows, but do not themselves provide spatial chunk selection.
+range will filter rows, but do not themselves provide spatial chunk selection.
 
-``qserv_areaspec_*`` constraints may occur anywhere among the ``AND`` conditions in ``WHERE``.
-Multiple such constraints are allowed and their row filters are combined conjunctively.
-Chunk selection can conservatively include chunks covering any of those regions. In a join, these
-constraints apply to the configured spatial columns of each partitioned table; a SciSQL
-predicate explicitly names the table and columns to which its row filter applies.
+``qserv_areaspec_*`` constraints may occur anywhere in the ``WHERE`` clause, joined with ``AND``.
+Multiple filters are allowed, and are combined conjunctively.
+These constraints cannot appear within an ``OR`` expression or be negated with ``NOT``.
+In a join, these constraints apply to the spatial columns of each partitioned table, except tables
+on the NULL-supplying side of an outer join (if applicable).
+Partitioned tables without spatial columns cannot be filtered, and a query against tables with no
+spatial columns will be rejected.
 
 Arguments passed to spatial constraints functions must be simple literals
 -------------------------------------------------------------------------
@@ -288,8 +289,8 @@ Example of an invalid entry:
     WHERE qserv_areaspec_box(3+4, ra*2, 0, 0)
 
 
-``OR`` is not allowed after ``qserv_areaspec_*`` constraint
------------------------------------------------------------
+Area constraints cannot appear under ``OR`` or ``NOT``
+------------------------------------------------------
 
 If the query has extra constraints after the ``qserv_areaspec_*`` constraint, ``OR`` is not allowed immediately after
 ``qserv_areaspec_*,`` for example:
