@@ -95,6 +95,8 @@ char const* const NOT_EVALUABLE_MSG =
         "using only partition-local data";
 char const* const RESTRICTOR_MSG =
         "AnalysisError:Cannot safely evaluate this combination of spatial joins and restrictors";
+char const* const OUTER_SPATIAL_MSG =
+        "AnalysisError:Cannot safely evaluate this combination of outer and spatial joins";
 }  // namespace
 ////////////////////////////////////////////////////////////////////////
 // CppParser basic tests
@@ -2604,6 +2606,135 @@ BOOST_AUTO_TEST_CASE(ChildFirstDirectorSecondSpatialJoin) {
     std::string actual = queryAnaHelper.buildFirstParallelQuery();
     BOOST_CHECK(actual.find("`Subchunks_LSST_100`.`Object_100_") != std::string::npos);
     BOOST_CHECK(actual.find("`LSST`.`Source_100` AS `s`") != std::string::npos);
+}
+
+// Spatially joined pair on the NULL-extended side of a RIGHT JOIN should be rejected
+BOOST_AUTO_TEST_CASE(OuterJoinAroundSpatialPairRejected) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST", {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}}}}}));
+    for (auto const& stmt :
+         {"SELECT k.objectIdObjTest FROM Object k JOIN Object i "
+          "ON scisql_angSep(k.ra_Test,k.decl_Test,i.ra_Test,i.decl_Test)<0.01 "
+          "RIGHT JOIN Object p ON k.objectIdObjTest=p.objectIdObjTest WHERE i.objectIdObjTest=1",
+          "SELECT k.objectIdObjTest FROM Object i JOIN Object k "
+          "ON scisql_angSep(k.ra_Test,k.decl_Test,i.ra_Test,i.decl_Test)<0.01 "
+          "RIGHT JOIN Object p ON k.objectIdObjTest=p.objectIdObjTest"}) {
+        BOOST_TEST_CONTEXT(stmt) {
+            auto qs = queryAnaHelper.buildQuerySession(qsTest, stmt, true);
+            BOOST_CHECK_EQUAL(qs->getError(), OUTER_SPATIAL_MSG);
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(OuterJoinNotSplitByOverlap) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST", {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}}}}}));
+    std::string const stmt =
+            "SELECT a.objectIdObjTest, b.objectIdObjTest FROM Object c, Object a "
+            "LEFT JOIN Object b ON a.objectIdObjTest=b.objectIdObjTest "
+            "WHERE scisql_angSep(c.ra_Test,c.decl_Test,a.ra_Test,a.decl_Test)<0.01";
+    auto qs = queryAnaHelper.buildQuerySession(qsTest, stmt);
+    BOOST_REQUIRE(qs->getError().empty());
+    qs->addChunk(ChunkSpec::makeFake(100, true));
+    auto templates = qs->makeQueryTemplates();
+    auto spec = qs->buildChunkQuerySpec(templates, *qs->cQueryBegin());
+    auto const& queries = spec->queries->getTemplates();
+    BOOST_REQUIRE_EQUAL(queries.size(), 2U);
+    for (auto const& query : queries) {
+        BOOST_CHECK(query.find("`Object_100_%S\007S%` AS `a`") != std::string::npos);
+        BOOST_CHECK(query.find("`Object_100_%S\007S%` AS `b`") != std::string::npos);
+    }
+    BOOST_CHECK(queries[1].find("`ObjectFullOverlap_100_%S\007S%` AS `c`") != std::string::npos);
+
+    // a is the core table, so restrictors on c apply only to a table read with overlap.
+    for (auto const& where :
+         {" AND scisql_s2PtInCircle(c.ra_Test,c.decl_Test,55,-1,0.001)=1", " AND c.objectIdObjTest=1"}) {
+        BOOST_TEST_CONTEXT(where) {
+            qs = queryAnaHelper.buildQuerySession(qsTest, stmt + where, true);
+            BOOST_CHECK_EQUAL(qs->getError(), RESTRICTOR_MSG);
+        }
+    }
+}
+
+// Without a core director, the child is read whole in each subchunk query.
+BOOST_AUTO_TEST_CASE(OuterJoinWithoutCoreDirector) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST",
+              {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}},
+               {"Source", {"objectIdSourceTest", "raObjectTest", "declObjectTest"}}}}}));
+    for (std::string const join : {"Source s LEFT JOIN Object o", "Object o RIGHT JOIN Source s"}) {
+        BOOST_TEST_CONTEXT(join) {
+            auto qs = queryAnaHelper.buildQuerySession(
+                    qsTest,
+                    "SELECT s.objectIdSourceTest FROM " + join +
+                            " ON s.objectIdSourceTest=o.objectIdObjTest JOIN Object c "
+                            "ON scisql_angSep(s.raObjectTest,s.declObjectTest,c.ra_Test,c.decl_Test)<0.01",
+                    true);
+            BOOST_CHECK_EQUAL(qs->getError(), OUTER_SPATIAL_MSG);
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(OuterJoinNullableMatchTable) {
+    NoMatchEquiJoinRewrite const noRewrite;
+    qsTest.sqlConfig =
+            SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
+                                                      {{"Object", {"objectIdObjTest"}},
+                                                       {"RefObjMatch", {"objectId", "refObjectId"}},
+                                                       {"Source", {"objectIdSourceTest"}}}}}));
+    auto qs =
+            queryAnaHelper.buildQuerySession(qsTest,
+                                             "SELECT s.objectIdSourceTest, m.refObjectId FROM RefObjMatch m "
+                                             "JOIN Object o ON m.objectId=o.objectIdObjTest "
+                                             "RIGHT JOIN Source s ON o.objectIdObjTest=s.objectIdSourceTest");
+    BOOST_CHECK_EQUAL(qs->getError(), "");
+}
+
+// A spatial predicate in WHERE discards NULL-extended rows, so those tables may need overlap.
+BOOST_AUTO_TEST_CASE(OuterJoinFilteredBySpatialPredicate) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST",
+              {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}},
+               {"Source", {"objectIdSourceTest", "raObjectTest", "declObjectTest"}}}}}));
+    auto qs = queryAnaHelper.buildQuerySession(
+            qsTest,
+            "SELECT a.objectIdObjTest FROM Object a LEFT JOIN Object b ON "
+            "a.objectIdObjTest=b.objectIdObjTest, "
+            "Object c LEFT JOIN Object d ON c.objectIdObjTest=d.objectIdObjTest "
+            "WHERE scisql_angSep(b.ra_Test,b.decl_Test,d.ra_Test,d.decl_Test)<0.01");
+    BOOST_REQUIRE_EQUAL(qs->getError(), "");
+    qs->addChunk(ChunkSpec::makeFake(100, true));
+    auto templates = qs->makeQueryTemplates();
+    auto spec = qs->buildChunkQuerySpec(templates, *qs->cQueryBegin());
+    BOOST_CHECK_EQUAL(spec->queries->getTemplates().size(), 4U);
+
+    // The director the child is outer-joined to becomes the core table, so the lookup applies only to a table
+    // read with overlap.
+    qs = queryAnaHelper.buildQuerySession(
+            qsTest,
+            "SELECT s.objectIdSourceTest FROM Source s "
+            "LEFT JOIN Object o ON s.objectIdSourceTest=o.objectIdObjTest, Object c "
+            "WHERE scisql_angSep(o.ra_Test,o.decl_Test,c.ra_Test,c.decl_Test)<0.01 AND c.objectIdObjTest=1",
+            true);
+    BOOST_CHECK_EQUAL(qs->getError(), RESTRICTOR_MSG);
+}
+
+BOOST_AUTO_TEST_CASE(OuterJoinsNeedingOverlapRejected) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST", {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}}}}}));
+    for (std::string const where : {"", " AND b.ra_Test IS NOT NULL AND d.ra_Test IS NOT NULL"}) {
+        BOOST_TEST_CONTEXT(where) {
+            auto qs = queryAnaHelper.buildQuerySession(
+                    qsTest,
+                    "SELECT a.objectIdObjTest FROM Object a LEFT JOIN Object b ON "
+                    "a.objectIdObjTest=b.objectIdObjTest, "
+                    "Object c LEFT JOIN Object d ON c.objectIdObjTest=d.objectIdObjTest "
+                    "WHERE scisql_angSep(a.ra_Test,a.decl_Test,c.ra_Test,c.decl_Test)<0.01" +
+                            where,
+                    true);
+            BOOST_CHECK_EQUAL(qs->getError(), OUTER_SPATIAL_MSG);
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE(ChildChildSpatialJoinNotEvaluable) {

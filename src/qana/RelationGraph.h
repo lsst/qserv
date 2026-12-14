@@ -156,6 +156,15 @@
 /// For now, Qserv does not support LEFT or RIGHT joins with near-neighbor
 /// predicates.
 ///
+/// Outer equi-joins have the same issue if the director on the null-supplying
+/// side needs overlap. For `A LEFT JOIN B`, reading B's subchunk and overlap
+/// tables in separate queries can produce "false negatives": one returns a
+/// match, but the other returns extra NULL results. Qserv therefore selects a
+/// plan where null-supplying directors need no overlap, and rejects the query
+/// if that is not possible (see Vertex::nullSupplying). A table referenced by
+/// a spatial predicate in the WHERE clause is not null-supplying: the predicate
+/// discards its NULL-extended rows.
+///
 /// Match Table Joins
 /// -----------------
 ///
@@ -553,7 +562,8 @@ struct Vertex {
     /// validation and rewriting.
     double overlap;
     /// True if this table reference is the null-supplying side of an outer join, e.g., in `A LEFT JOIN B`, B
-    /// is null-supplying because its columns are filled with NULL when no B row matches.
+    /// is null-supplying because its columns are filled with NULL when no B row matches. False if a spatial
+    /// predicate in the WHERE clause discards those rows.
     bool nullSupplying = false;
     /// `edges` is the set of edges incident to this vertex, implemented
     /// as a sorted vector. It will contain at most one edge to another

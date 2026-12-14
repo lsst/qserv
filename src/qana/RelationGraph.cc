@@ -697,6 +697,10 @@ size_t RelationGraph::_addSpEdges(BoolTerm::Ptr bt) {
     // Finally, add an edge between v[0] and v[2].
     v[0]->insert(Edge(v[2], angSep));
     v[2]->insert(Edge(v[0], angSep));
+
+    // Spatial predicates in WHERE discard NULL-extended rows from both tables
+    v[0]->nullSupplying = false;
+    v[2]->nullSupplying = false;
     return 1;
 }
 
@@ -988,8 +992,7 @@ bool isEvaluable(std::list<Vertex> const& vertices) {
     return true;
 }
 
-/// @return `true` if the vertices contain a director that is read without overlap (a core table) and is not
-/// on the null-supplying side of an outer join.
+/// @return `true` if the vertices contain a director that is read without overlap (a core table)
 bool hasCoreDirector(std::list<Vertex> const& vertices) {
     return std::any_of(vertices.begin(), vertices.end(), [](Vertex const& v) {
         return v.info->kind == TableInfo::DIRECTOR && !v.nullSupplying && v.overlap == 0.0;
@@ -1127,6 +1130,9 @@ RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool,
         RelationGraph tmp(*i, pool);
         g._fuse(JoinRef::CROSS, false, JoinSpec::Ptr(), tmp);
     }
+    // Track references that may be absent from an outer-join result (the NULL-supplying side).
+    auto const nullSupplying = stmt.getFromList().findNullSupplyingTables();
+    for (auto& vertex : g._vertices) vertex.nullSupplying = nullSupplying.contains(&vertex.tr);
     // Add edges for admissible join predicates extracted from the
     // WHERE clause
     if (stmt.hasWhereClause()) {
@@ -1225,6 +1231,13 @@ void RelationGraph::rewrite(SelectStmtPtrVector& outputs, QueryMapping& mapping)
     // Use the chunk-level ref-match equi-join plan if it is enabled and the query is eligible.
     if (tryRewritingMatchEquiJoin(*_query, _vertices, overlapRefs, outputs)) {
         return;
+    }
+    // Without a core director, a NULL-supplying director read by subchunk could NULL-extend rows that match
+    // in another subchunk.
+    if (!hasCoreDirector(_vertices) && std::any_of(_vertices.begin(), _vertices.end(), [](Vertex const& v) {
+            return v.nullSupplying && v.info->kind == TableInfo::DIRECTOR;
+        })) {
+        throw QueryNotEvaluableError("Cannot safely evaluate this combination of outer and spatial joins");
     }
     if (overlapRefs.size() > MAX_TABLE_REFS_WITH_OVERLAP) {
         throw QueryNotEvaluableError(
