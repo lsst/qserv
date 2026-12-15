@@ -266,6 +266,14 @@ json ConfigSchemaController::_build() {
              " of the Replication/Ingest system."},
             {"empty-allowed", 1},
             {"default", 1}};
+    controller["ingest-grant-access"] = {
+            {"description",
+             "The optional collection of the DNS names and/or IP addresses allowed to access databases"
+             " ingested into Qserv workers. The Ingest system will grant access to these DNS names"
+             " during the database publish time. The privileges will be revoked when the database is"
+             " deleted. Entries should be comma-separated. For example: localhost,127.0.0.1"},
+            {"empty-allowed", 1},
+            {"default", string()}};
 
     // This is Controller-specific category of the schema.
     schema["xrootd"] = json::object();

@@ -420,6 +420,11 @@ BOOST_AUTO_TEST_CASE(QueryGeneratorTest) {
             {"GRANT SELECT,UPDATE,DELETE ON `db`.`table` TO 'qsreplica'@'127.0.0.1'",
              g.grant("SELECT,UPDATE,DELETE", "db", "table", "qsreplica", "127.0.0.1")},
 
+            {"REVOKE ALL ON `db`.* FROM 'qsreplica'@'localhost'",
+             g.revoke("ALL", "db", "qsreplica", "localhost")},
+            {"REVOKE SELECT,UPDATE,DELETE ON `db`.`table` FROM 'qsreplica'@'127.0.0.1'",
+             g.revoke("SELECT,UPDATE,DELETE", "db", "table", "qsreplica", "127.0.0.1")},
+
             // Table indexes management
             {"CREATE UNIQUE INDEX `idx_worker_status` ON `workers` (`worker` ASC,`status` DESC) COMMENT "
              "'Unique composite index on workers and tables.'",

@@ -34,6 +34,7 @@
 #include "replica/requests/SqlGrantAccessRequest.h"
 #endif
 #include "replica/services/ServiceProvider.h"
+#include "util/String.h"
 
 // LSST headers
 #include "lsst/log/Log.h"
@@ -50,20 +51,21 @@ namespace lsst::qserv::replica {
 string SqlGrantAccessJob::typeName() { return "SqlGrantAccessJob"; }
 
 shared_ptr<SqlGrantAccessJob> SqlGrantAccessJob::create(string const& database, string const& user,
-                                                        bool allWorkers,
+                                                        vector<string> const& hosts, bool allWorkers,
                                                         shared_ptr<Controller> const& controller,
                                                         string const& parentJobId,
                                                         CallbackType const& onFinish, int priority) {
-    return shared_ptr<SqlGrantAccessJob>(
-            new SqlGrantAccessJob(database, user, allWorkers, controller, parentJobId, onFinish, priority));
+    return shared_ptr<SqlGrantAccessJob>(new SqlGrantAccessJob(database, user, hosts, allWorkers, controller,
+                                                               parentJobId, onFinish, priority));
 }
 
-SqlGrantAccessJob::SqlGrantAccessJob(string const& database, string const& user, bool allWorkers,
-                                     shared_ptr<Controller> const& controller, string const& parentJobId,
-                                     CallbackType const& onFinish, int priority)
+SqlGrantAccessJob::SqlGrantAccessJob(string const& database, string const& user, vector<string> const& hosts,
+                                     bool allWorkers, shared_ptr<Controller> const& controller,
+                                     string const& parentJobId, CallbackType const& onFinish, int priority)
         : SqlJob(::MAX_ROWS_UNLIMITED, allWorkers, controller, parentJobId, "SQL_GRANT_ACCESS", priority),
           _database(database),
           _user(user),
+          _hosts(hosts),
           _onFinish(onFinish) {}
 
 list<pair<string, string>> SqlGrantAccessJob::extendedPersistentState() const {
@@ -71,6 +73,7 @@ list<pair<string, string>> SqlGrantAccessJob::extendedPersistentState() const {
     result.emplace_back("database", database());
     result.emplace_back("user", user());
     result.emplace_back("all_workers", bool2str(allWorkers()));
+    result.emplace_back("hosts", util::String::toString(hosts()));
     return result;
 }
 
@@ -90,7 +93,7 @@ list<shared_ptr<SqlRequest>> SqlGrantAccessJob::launchRequests(replica::Lock con
         bool const keepTracking = true;
 #ifdef QSERV_REPLICA_PROTOCOL_HTTP
         requests.push_back(HttpSqlGrantAccessRequest::createAndStart(
-                controller(), worker, database(), user(),
+                controller(), worker, database(), user(), hosts(),
                 [self = shared_from_base<SqlGrantAccessJob>()](
                         shared_ptr<HttpSqlGrantAccessRequest> const& request) {
                     self->onRequestFinish(request);

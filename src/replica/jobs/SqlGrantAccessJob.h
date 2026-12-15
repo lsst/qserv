@@ -29,6 +29,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <vector>
 
 // Qserv headers
 #include "replica/jobs/SqlJob.h"
@@ -64,6 +65,7 @@ public:
      *
      * @param database the name of a database to be accessed by the user
      * @param user the name of a user affected by the operation
+     * @param hosts the list of hosts (DNS names or IP addresses) to grant access to
      * @param allWorkers engage all known workers regardless of their status. If the flag is set
      *  to 'false' then only 'ENABLED' workers which are not in the 'READ-ONLY' state will be
      *  involved into the operation.
@@ -74,7 +76,7 @@ public:
      * @return A pointer to the created object
      */
     static std::shared_ptr<SqlGrantAccessJob> create(std::string const& database, std::string const& user,
-                                                     bool allWorkers,
+                                                     std::vector<std::string> const& hosts, bool allWorkers,
                                                      std::shared_ptr<Controller> const& controller,
                                                      std::string const& parentJobId,
                                                      CallbackType const& onFinish, int priority);
@@ -87,6 +89,7 @@ public:
 
     std::string const& database() const { return _database; }
     std::string const& user() const { return _user; }
+    std::vector<std::string> const& hosts() const { return _hosts; }
 
     virtual std::list<std::pair<std::string, std::string>> extendedPersistentState() const final;
 
@@ -103,13 +106,15 @@ protected:
 #endif
 
 private:
-    SqlGrantAccessJob(std::string const& database, std::string const& user, bool allWorkers,
+    SqlGrantAccessJob(std::string const& database, std::string const& user,
+                      std::vector<std::string> const& hosts, bool allWorkers,
                       std::shared_ptr<Controller> const& controller, std::string const& parentJobId,
                       CallbackType const& onFinish, int priority);
 
     // Input parameters
     std::string const _database;
     std::string const _user;
+    std::vector<std::string> const _hosts;
     CallbackType _onFinish;  ///< @note is reset when the job finishes
 
     /// A registry of workers to mark those for which request has been sent.
