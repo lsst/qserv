@@ -167,14 +167,13 @@ private:
     /**
      * This method reformates a boolean chunk array : a true/false boolean array becomes a 1/0 int8 array
      * @param inputArray - chunkedArray to reformat
-     * @param bCheck - boolean to check or not if the formating went right
      * @returns  the formated chunkedArray
      * @throws arrow::raise_error if batch could not be read, if the data table could not be read from the
      * batch, if a data column needed by the partitioner is not found in the table or if the outptTable is not
      * valid as defined
      */
     std::shared_ptr<arrow::ChunkedArray> _chunkArrayReformatBoolean(
-            std::shared_ptr<arrow::ChunkedArray>& inputArray, bool bCheck = false);
+            std::shared_ptr<arrow::ChunkedArray>& inputArray);
 
     std::string _path_to_file;
 

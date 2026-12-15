@@ -265,7 +265,7 @@ bool ParquetFile::_readNextBatchTable_Formatted(std::shared_ptr<arrow::Table>& o
             LOGS(_log, LOG_LVL_DEBUG, ::prefix << "Column name : " << column);
             if (fieldConfig[column]->type() == arrow::boolean()) {
                 // Column type is boolean -> switch to 0/1 representation
-                auto newChunkedArray = _chunkArrayReformatBoolean(chunkedArray, true);
+                auto newChunkedArray = _chunkArrayReformatBoolean(chunkedArray);
                 if (newChunkedArray == nullptr) {
                     std::string const msg = "Error while formating boolean chunk array";
                     LOGS(_log, LOG_LVL_ERROR, ::prefix << msg);
@@ -299,7 +299,7 @@ bool ParquetFile::_readNextBatchTable_Formatted(std::shared_ptr<arrow::Table>& o
 }
 
 std::shared_ptr<arrow::ChunkedArray> ParquetFile::_chunkArrayReformatBoolean(
-        std::shared_ptr<arrow::ChunkedArray>& inputArray, bool bCheck) {
+        std::shared_ptr<arrow::ChunkedArray>& inputArray) {
     std::vector<std::shared_ptr<arrow::Array>> newChunks;
     std::shared_ptr<arrow::Array> array;
     arrow::Int8Builder builder;
@@ -312,28 +312,23 @@ std::shared_ptr<arrow::ChunkedArray> ParquetFile::_chunkArrayReformatBoolean(
 
         auto bool_array = std::static_pointer_cast<arrow::BooleanArray>(elemChunk);
         for (int64_t i = 0; i < elemChunk->length(); ++i) {
+            arrow::Status status;
             bool bIsNull = bool_array->IsNull(i);
             if (bIsNull)
-                arrow::Status status = builder.AppendNull();
+                status = builder.AppendNull();
             else
-                arrow::Status status = builder.Append(bool_array->Value(i));
+                status = builder.Append(bool_array->Value(i));
+            if (!status.ok()) {
+                std::string const msg = "Failed to append to builder at index " + std::to_string(i);
+                LOGS(_log, LOG_LVL_ERROR, ::prefix << msg);
+                throw std::runtime_error(msg);
+            }
         }
 
         if (!builder.Finish(&array).ok()) {
             std::string const msg = "Failed to finalize '" + inputArray->ToString() + "' new chunked array";
             LOGS(_log, LOG_LVL_ERROR, ::prefix << msg);
             throw std::runtime_error(msg);
-        }
-
-        if (bCheck) {
-            assert(array->length() == elemChunk->length());
-
-            auto new_array = std::static_pointer_cast<arrow::Int8Array>(array);
-            for (int64_t i = 0; i < elemChunk->length(); ++i) {
-                assert(bool_array->IsNull(i) == array->IsNull(i));
-                assert((bool_array->Value(i) == true && new_array->Value(i) != 0) ||
-                       (bool_array->Value(i) == false && new_array->Value(i) == 0));
-            }
         }
 
         newChunks.push_back(std::move(array));
