@@ -652,6 +652,12 @@ private:
     // Graph validation
     bool _validate(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,
                    query::AreaRestrictorVecPtr const& areaRestrictors);
+
+    /// @return `true` if dispatch reaches every partition with result rows. Dispatch uses the union of all
+    /// secondary index lookups, intersected with the union of all areas, so this holds if at least one
+    /// restrictor of each kind applies to a table read without overlap.
+    bool _coversRestrictors(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,
+                            query::AreaRestrictorVecPtr const& areaRestrictors) const;
 };
 
 }  // namespace lsst::qserv::qana

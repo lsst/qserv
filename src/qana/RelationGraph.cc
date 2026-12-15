@@ -1058,8 +1058,9 @@ bool RelationGraph::_validate(query::SecIdxRestrictorVecPtr const& secIdxRestric
         addCandidate(&vertex);
     }
 
-    // Try candidates in the order above. Returning here takes the first plan that passes all three checks.
+    // Try candidates in the order above. Returning here takes the first plan that passes all four checks.
     bool splitsOuterJoin = false;
+    bool skipsRestrictors = false;
     Vertex* fallback = nullptr;
     for (auto* start : starts) {
         resetVertices(_vertices);
@@ -1072,16 +1073,25 @@ bool RelationGraph::_validate(query::SecIdxRestrictorVecPtr const& secIdxRestric
             continue;
         }
 
+        if (!_coversRestrictors(secIdxRestrictors, areaRestrictors)) {
+            skipsRestrictors = true;
+            continue;
+        }
+
         if (isSubChunkable(_vertices)) return true;
 
         if (fallback == nullptr) fallback = start;
     }
     if (fallback != nullptr) {
-        // No candidate passed. Restore the first that passed our locality and outer join checks and let
-        // rewrite() handle this (if possible).
+        // No candidate passed. Restore the first that passed our locality, outer join and restrictor checks
+        // and let rewrite() handle this (if possible).
         resetVertices(_vertices);
         computeMinimumOverlap(*fallback);
         return true;
+    }
+    if (skipsRestrictors) {
+        throw QueryNotEvaluableError(
+                "Cannot safely evaluate this combination of spatial joins and restrictors");
     }
     if (splitsOuterJoin) {
         throw QueryNotEvaluableError("Cannot safely evaluate this combination of outer and spatial joins");
@@ -1140,6 +1150,31 @@ RelationGraph::RelationGraph(SelectStmt& stmt, TableInfoPool& pool,
     }
 
     swap(g);
+}
+
+bool RelationGraph::_coversRestrictors(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,
+                                       query::AreaRestrictorVecPtr const& areaRestrictors) const {
+    // Plans without a core director are left unchanged.
+    if (!hasCoreDirector(_vertices)) return true;
+    // Restrictors whose tables can't be found are not checked.
+    auto restrictsCore = [this](std::shared_ptr<query::ColumnRef const> const& source) {
+        if (!source) return true;
+        auto const& vertices = _map.find(*source);
+        return vertices.empty() || std::any_of(vertices.begin(), vertices.end(),
+                                               [](Vertex const* v) { return v->overlap == 0.0; });
+    };
+    bool const secIdxOk =
+            !secIdxRestrictors || secIdxRestrictors->empty() ||
+            std::any_of(secIdxRestrictors->begin(), secIdxRestrictors->end(), [&](auto const& restrictor) {
+                return restrictsCore(restrictor->getSourceColumnRef());
+            });
+    bool const areaOk =
+            !areaRestrictors || areaRestrictors->empty() ||
+            std::any_of(areaRestrictors->begin(), areaRestrictors->end(), [&](auto const& restrictor) {
+                auto const& sources = restrictor->getSourceColumnRefs();
+                return sources.empty() || std::any_of(sources.begin(), sources.end(), restrictsCore);
+            });
+    return secIdxOk && areaOk;
 }
 
 void RelationGraph::_dumpGraph() const { dumpGraph(_vertices); }

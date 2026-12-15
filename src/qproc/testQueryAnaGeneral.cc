@@ -93,6 +93,8 @@ char const* const NOT_EVALUABLE_MSG =
         "AnalysisError:Query involves "
         "partitioned table joins that Qserv does not know how to evaluate "
         "using only partition-local data";
+char const* const RESTRICTOR_MSG =
+        "AnalysisError:Cannot safely evaluate this combination of spatial joins and restrictors";
 }  // namespace
 ////////////////////////////////////////////////////////////////////////
 // CppParser basic tests
@@ -2449,25 +2451,51 @@ BOOST_AUTO_TEST_CASE(SecondaryIndexAndAreaOnDifferentDirectors) {
                                             {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}},
                                              {"SimRefObject", {"refObjectId"}},
                                              {"RefObjMatch", {"objectId", "refObjectId"}}}}}));
+    // The index restrictor makes r the core table, so the area restrictor applies only to o, which is read
+    // with overlap.
     auto qs = queryAnaHelper.buildQuerySession(
             qsTest,
             "SELECT r.refObjectId FROM Object o "
             "JOIN RefObjMatch m ON o.objectIdObjTest=m.objectId "
             "JOIN SimRefObject r ON m.refObjectId=r.refObjectId "
-            "WHERE scisql_s2PtInCircle(o.ra_Test,o.decl_Test,55,-1,0.001)=1 AND r.refObjectId=1");
-    auto restrictors = qs->getSecIdxRestrictors();
-    BOOST_REQUIRE(restrictors);
-    BOOST_REQUIRE_EQUAL(restrictors->size(), 1U);
+            "WHERE scisql_s2PtInCircle(o.ra_Test,o.decl_Test,55,-1,0.001)=1 AND r.refObjectId=1",
+            true);
+    BOOST_CHECK_EQUAL(qs->getError(), RESTRICTOR_MSG);
+}
+
+// Dispatch must reach every partition with result rows. Lookups and areas are each combined with OR, so at
+// least one restrictor of each kind must apply to a table read without overlap.
+BOOST_AUTO_TEST_CASE(RestrictorsOnOverlapTables) {
+    qsTest.sqlConfig = SqlConfig(SqlConfig::MockDbTableColumns(
+            {{"LSST", {{"Object", {"objectIdObjTest", "ra_Test", "decl_Test"}}}}}));
+    std::string const join =
+            "SELECT a.objectIdObjTest FROM Object a, Object b "
+            "WHERE scisql_angSep(a.ra_Test,a.decl_Test,b.ra_Test,b.decl_Test)<0.01 AND ";
+    // b is the core table because of its index restrictor, but the area restrictor applies only to a.
+    auto qs = queryAnaHelper.buildQuerySession(
+            qsTest, join + "scisql_s2PtInCircle(a.ra_Test,a.decl_Test,55,-1,0.001)=1 AND b.objectIdObjTest=1",
+            true);
+    BOOST_CHECK_EQUAL(qs->getError(), RESTRICTOR_MSG);
+
+    qs = queryAnaHelper.buildQuerySession(qsTest, join + "a.objectIdObjTest=1 AND b.objectIdObjTest=2", true);
+    BOOST_CHECK_EQUAL(qs->getError(), "");
+
+    // qserv_areaspec_* restricts every chunked table reference, so each area also applies to the core table.
+    qs = queryAnaHelper.buildQuerySession(
+            qsTest,
+            "SELECT a.objectIdObjTest FROM Object a, Object b "
+            "WHERE qserv_areaspec_circle(55,-1,0.001) AND qserv_areaspec_circle(56,-1,0.001) "
+            "AND scisql_angSep(a.ra_Test,a.decl_Test,b.ra_Test,b.decl_Test)<0.01",
+            true);
+    BOOST_CHECK_EQUAL(qs->getError(), "");
     auto areas = qs->getAreaRestrictors();
     BOOST_REQUIRE(areas);
-    BOOST_REQUIRE_EQUAL(areas->size(), 1U);
-    qs->addChunk(ChunkSpec::makeFake(100, true));
-    auto templates = qs->makeQueryTemplates();
-    auto spec = qs->buildChunkQuerySpec(templates, *qs->cQueryBegin());
-    auto const& queries = spec->queries->getTemplates();
-    BOOST_REQUIRE_EQUAL(queries.size(), 2U);
-    BOOST_CHECK(queries[1].find("`ObjectFullOverlap_100_") != std::string::npos);
-    BOOST_CHECK(queries[1].find("SimRefObjectFullOverlap_100_") == std::string::npos);
+    BOOST_REQUIRE_EQUAL(areas->size(), 2U);
+    for (auto const& area : *areas) {
+        std::set<std::string> aliases;
+        for (auto const& source : area->getSourceColumnRefs()) aliases.insert(source->getTableAlias());
+        BOOST_CHECK(aliases == (std::set<std::string>{"a", "b"}));
+    }
 }
 
 // Restrictor columns are case insensitive.
