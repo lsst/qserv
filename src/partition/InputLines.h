@@ -38,7 +38,7 @@
 
 namespace lsst::partition {
 
-typedef struct ConfigParamArrow ConfigParamArrow;
+struct ConfigParamArrow;
 
 /// The InputLines class reads lines from a list of input text files in an IO
 /// efficient and parallel way. Each file is split up into blocks, where all

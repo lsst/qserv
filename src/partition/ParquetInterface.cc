@@ -181,33 +181,30 @@ void ParquetFile::_getTotals() {
     LOGS(_log, LOG_LVL_DEBUG, ::prefix << "Number of rows : " << _numRowsTotal);
 }
 
-bool ParquetFile::readNextBatch_Table2CSV(void* buf, int& buffSize, std::vector<std::string> const& columns,
-                                          std::set<std::string> const& optionalColumns,
-                                          std::string const& nullStr, std::string const& delimStr,
-                                          bool quote) {
+bool ParquetFile::readNextBatch_Table2CSV(void* buf, int& buffSize,
+                                          ConfigParamArrow const& configParamArrow) {
     std::shared_ptr<arrow::Table> table_loc;
 
-    _columns = columns;
-    _optionalColumns = optionalColumns;
+    _configParamArrow = configParamArrow;
 
     // Get the next data batch (if any is still left), data are formated
     if (_readNextBatchTable_Formatted(table_loc)) {
-        _table2CSVBuffer(table_loc, buffSize, buf, nullStr, delimStr, quote);
+        _table2CSVBuffer(table_loc, buffSize, buf);
         return true;
     }
     return false;
 }
 
-void ParquetFile::_table2CSVBuffer(std::shared_ptr<arrow::Table> const& table, int& buffSize, void* buf,
-                                   std::string const& nullStr, std::string const& delimStr, bool quote) {
+void ParquetFile::_table2CSVBuffer(std::shared_ptr<arrow::Table> const& table, int& buffSize, void* buf) {
     PARQUET_ASSIGN_OR_THROW(auto outstream, arrow::io::BufferOutputStream::Create(1 << 10));
 
     // Options : null string, no header, no quotes around strings
     arrow::csv::WriteOptions writeOpt = arrow::csv::WriteOptions::Defaults();
-    writeOpt.null_string = nullStr;
-    writeOpt.delimiter = delimStr[0];
+    writeOpt.null_string = _configParamArrow.str_null;
+    writeOpt.delimiter = _configParamArrow.str_delimiter[0];
     writeOpt.include_header = false;
-    writeOpt.quoting_style = quote ? arrow::csv::QuotingStyle::AllValid : arrow::csv::QuotingStyle::None;
+    writeOpt.quoting_style =
+            _configParamArrow.quote ? arrow::csv::QuotingStyle::AllValid : arrow::csv::QuotingStyle::None;
 
     arrow::Status status = arrow::csv::WriteCSV(*table, writeOpt, outstream.get());
     if (!status.ok()) {
@@ -244,12 +241,12 @@ bool ParquetFile::_readNextBatchTable_Formatted(std::shared_ptr<arrow::Table>& o
     std::shared_ptr<arrow::ChunkedArray> null_array;
 
     // Loop over the column names as defined in the partition config file
-    for (auto const& column : _columns) {
+    for (auto const& column : _configParamArrow.columns) {
         std::shared_ptr<arrow::ChunkedArray> chunkedArray = initTable->GetColumnByName(column);
         if (chunkedArray == nullptr) {
             LOGS(_log, LOG_LVL_DEBUG, ::prefix << "Column name : " << column << " not found in the table");
             // Column not found in the arrow table...
-            if (_optionalColumns.count(column) == 0) {
+            if (_configParamArrow.optionalColumns.count(column) == 0) {
                 std::string const msg = "Column '" + column + "' not found in the input file";
                 LOGS(_log, LOG_LVL_ERROR, ::prefix << msg);
                 throw std::runtime_error(msg);
@@ -314,10 +311,28 @@ std::shared_ptr<arrow::ChunkedArray> ParquetFile::_chunkArrayReformatBoolean(
         for (int64_t i = 0; i < elemChunk->length(); ++i) {
             arrow::Status status;
             bool bIsNull = bool_array->IsNull(i);
-            if (bIsNull)
-                status = builder.AppendNull();
-            else
+            if (bIsNull) {
+                switch (_configParamArrow.anyBoolDefault) {
+                    case ConfigParamArrow::ANY_BOOL_DEFAULT::SET_NULL:
+                        status = builder.AppendNull();
+                        break;
+                    case ConfigParamArrow::ANY_BOOL_DEFAULT::SET_FALSE:
+                        status = builder.Append(0);
+                        break;
+                    case ConfigParamArrow::ANY_BOOL_DEFAULT::SET_TRUE:
+                        status = builder.Append(1);
+                        break;
+                    default: {
+                        std::string const msg =
+                                "Unsupported anyBoolDefault value at index " +
+                                std::to_string(static_cast<int>(_configParamArrow.anyBoolDefault));
+                        LOGS(_log, LOG_LVL_ERROR, ::prefix << msg);
+                        throw std::runtime_error(msg);
+                    }
+                }
+            } else {
                 status = builder.Append(bool_array->Value(i));
+            }
             if (!status.ok()) {
                 std::string const msg = "Failed to append to builder at index " + std::to_string(i);
                 LOGS(_log, LOG_LVL_ERROR, ::prefix << msg);

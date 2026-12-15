@@ -31,6 +31,7 @@
 #include <vector>
 #include "boost/algorithm/string/predicate.hpp"
 
+#include "partition/ConfigParamArrow.h"
 #include "partition/ConfigStore.h"
 #include "partition/Constants.h"
 #include "partition/Exceptions.h"
@@ -134,6 +135,11 @@ void defineInputOptions(po::options_description& opts) {
                         "If true then put double quotes around valid fields when translating "
                         "the parquet files to CSV. This option is only valid when --in.is-parquet "
                         "is specified. Note this flag requires --out.csv.no-quote=false.");
+    input.add_options()("in.parq2csv-any-bool-default", po::value<int>(),
+                        "The option specifies the default value for undefined (null) boolean "
+                        "fields when translating parquet files to CSV. 0 will be interpreted "
+                        " as false, any other value will be interpreted as true. If the option is "
+                        " not specified then SQL NULL value will be injected into the CSV output.");
     opts.add(input);
 }
 
@@ -172,28 +178,32 @@ InputLines const makeInputLines(ConfigStore const& config) {
 
     // In case input files are parquet files, data from config file have to be transfered to the parquet
     // reading class Arrow : collect parameter name list to be read from parquet file
-    std::vector<std::string> columns;
+    ConfigParamArrow configParamArrow;
     if (config.has("in.csv.field")) {
-        columns = config.get<std::vector<std::string>>("in.csv.field");
+        configParamArrow.columns = config.get<std::vector<std::string>>("in.csv.field");
     }
-    std::set<std::string> optional;
     if (config.has("in.csv.optional")) {
         for (auto const& column : config.get<std::vector<std::string>>("in.csv.optional")) {
-            optional.insert(column);
+            configParamArrow.optionalColumns.insert(column);
         }
     }
-    std::string const st_null =
+    configParamArrow.str_null =
             config.has("in.csv.null") ? config.get<std::string>("in.csv.null") : std::string();
-    std::string const st_delimiter =
+    configParamArrow.str_delimiter =
             config.has("in.csv.delimiter") ? config.get<std::string>("in.csv.delimiter") : std::string();
-    std::string const st_escape =
+    configParamArrow.str_escape =
             config.has("in.csv.escape") ? config.get<std::string>("in.csv.escape") : std::string();
-    bool const in_quote = config.flag("in.parq2csv-quote");
+    configParamArrow.quote = config.flag("in.parq2csv-quote");
     bool const out_no_quote = config.has("out.csv.no-quote") ? config.get<bool>("out.csv.no-quote") : false;
-    if (in_quote && out_no_quote) {
+    if (configParamArrow.quote && out_no_quote) {
         throw std::runtime_error("Option --in.parq2csv-quote=true requires --out.csv.no-quote=false");
     }
-    ConfigParamArrow const configParamArrow{columns, optional, st_null, st_delimiter, st_escape, in_quote};
+    configParamArrow.anyBoolDefault = ConfigParamArrow::ANY_BOOL_DEFAULT::SET_NULL;
+    if (config.has("in.parq2csv-any-bool-default")) {
+        int const val = config.get<int>("in.parq2csv-any-bool-default");
+        configParamArrow.anyBoolDefault = val == 0 ? ConfigParamArrow::ANY_BOOL_DEFAULT::SET_FALSE
+                                                   : ConfigParamArrow::ANY_BOOL_DEFAULT::SET_TRUE;
+    }
 
     // Direct parquet file reading is not possible using MT - March 2023
     if (config.has("mr.num-workers") && config.get<int>("mr.num-workers") > 1)

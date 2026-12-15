@@ -31,6 +31,7 @@
 
 #include "partition/Constants.h"
 #include "partition/FileUtils.h"
+#include "partition/ConfigParamArrow.h"
 
 namespace fs = boost::filesystem;
 namespace this_thread = boost::this_thread;
