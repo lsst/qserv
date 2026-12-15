@@ -117,6 +117,8 @@ git submodule update --init                 # once, after clone
   `This file is part of qserv.` Use the C++ block-comment template for C++ sources
   and headers, the Python comment template for Python, and appropriate comment
   syntax for other source languages. Preserve required shebang/encoding placement.
+- Test data is not source and gets no preamble: integration-test queries and
+  datasets under `data/` (`*.sql`, `*.csv`, `*.json`, ...) and reference results.
 - Use the full preamble, including the reference to the top-level `COPYRIGHT` file
   and GPL version 3-or-later terms; do not substitute an abbreviated or SPDX-only
   header. Do not copy legacy headers from neighboring files into new files.
