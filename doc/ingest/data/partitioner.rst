@@ -187,16 +187,24 @@ options are available for partitioning Parquet files:
 
 .. code-block:: bash
 
-    --in.is-parquet         If true, input files are assumed to be
-                            parquet files.
-    --in.parq2csv-quote     If true then put double quotes around
-                            valid fields when translating the
-                            parquet files to CSV. This option is
-                            only valid when --in.is-parquet is
-                            specified. Note this flag requires
-                            --out.csv.no-quote=false.
+  --in.is-parquet                      If true, input files are assumed to be 
+                                       parquet files.
+  --in.parq2csv-quote                  If true then put double quotes around 
+                                       valid fields when translating the 
+                                       parquet files to CSV. This option is 
+                                       only valid when --in.is-parquet is 
+                                       specified. Note this flag requires 
+                                       --out.csv.no-quote=false.
+  --in.parq2csv-any-bool-default arg   The option specifies the default value 
+                                       for undefined (null) boolean fields when
+                                       translating parquet files to CSV. 0 will
+                                       be interpreted  as false, any other 
+                                       value will be interpreted as true. If 
+                                       the option is  not specified then SQL 
+                                       NULL value will be injected into the CSV
+                                       output.
 
-Note that last comment regarding the ``--out.csv.no-quote`` flag. The flag is used to control whether
+Note a comment regarding the ``--out.csv.no-quote`` flag. The flag is used to control whether
 or not double quotes are added around valid fields in the output CSV files. The flags are mutually exclusive.
 Specifying ``--in.parq2csv-quote`` will force the output CSV files to have double quotes around valid fields.
 Hence the flag ``--out.csv.no-quote=false`` will no longer required. The tool will check bioth flags and post

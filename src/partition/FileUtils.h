@@ -41,31 +41,7 @@
 namespace lsst::partition {
 
 class ParquetFile;
-
-struct ConfigParamArrow {
-    std::vector<std::string> const columns;
-    std::set<std::string> optionalColumns;
-    std::string str_null;
-    std::string str_delimiter;
-    std::string str_escape;
-    bool quote = false;
-
-    ConfigParamArrow(std::vector<std::string> const& columns, std::set<std::string> const& optionalColumns,
-                     std::string const& vnull, std::string const& vdelimiter, std::string const& vescape,
-                     bool vquote)
-            : columns(columns),
-              optionalColumns(optionalColumns),
-              str_null(vnull),
-              str_delimiter(vdelimiter),
-              str_escape(vescape),
-              quote(vquote) {}
-
-    ConfigParamArrow() = default;
-    ConfigParamArrow(const ConfigParamArrow& v) = default;
-    ConfigParamArrow& operator=(const ConfigParamArrow&) = delete;
-};
-
-typedef struct ConfigParamArrow ConfigParamArrow;
+struct ConfigParamArrow;
 
 /// An input file. Safe for use from multiple threads.
 class InputFile {
