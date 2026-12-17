@@ -35,6 +35,9 @@
 
 #include <stdexcept>
 
+// Qserv headers
+#include "partition/ConfigParamArrow.h"
+
 // LSST headers
 #include "lsst/log/Log.h"
 
@@ -135,9 +138,7 @@ void InputFileArrow::read(void* buf, off_t off, size_t sz, int& csvBufferSize,
                           ConfigParamArrow const& params) const {
     uint8_t* cur = static_cast<uint8_t*>(buf);
 
-    auto const success =
-            _batchReader->readNextBatch_Table2CSV(cur, csvBufferSize, params.columns, params.optionalColumns,
-                                                  params.str_null, params.str_delimiter, params.quote);
+    auto const success = _batchReader->readNextBatch_Table2CSV(cur, csvBufferSize, params);
     if (success) {
         ssize_t n = csvBufferSize;
         if (n == 0) {

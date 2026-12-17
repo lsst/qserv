@@ -39,6 +39,9 @@
 #include "parquet/arrow/reader.h"
 #include "parquet/arrow/writer.h"
 
+// Qserv headers
+#include "partition/ConfigParamArrow.h"
+
 namespace lsst::partition {
 
 /**
@@ -92,18 +95,11 @@ public:
      * saves it in csv format
      * @param buf - character buffer containing the content of the arrow table dumped in CSV format
      * @param buffSize - CSV buffer size returned by the function
-     * @param columns - names of the data columns to be retrieved as defined in the partitioner configuration
-     * file
-     * @param optionalColumns - optional parameters as defined in the partitioner configuration file
-     * @param nullString - string that replaces a null value in the csv output buffer
-     * @param delimStr - delimiter used between values in csv buffer
-     * @param quote - if true the double quote fields in the CSV buffer
+     * @param configParamArrow - configuration parameters for Arrow / Parquet file processing
      * @returns  true if the batch has been read and formated, false if the end of the file has been reached
      * @throws arrow::raise_error if batch could not be read or if the table formating process goes wrong
      */
-    bool readNextBatch_Table2CSV(void* buf, int& buffSize, std::vector<std::string> const& columns,
-                                 std::set<std::string> const& optionalColumns, std::string const& nullStr,
-                                 std::string const& delimStr, bool quote);
+    bool readNextBatch_Table2CSV(void* buf, int& buffSize, ConfigParamArrow const& configParamArrow);
 
     int getBatchSize() const { return _batchSize; }
     int getTotalBatchNumber() const { return _totalBatchNumber; }
@@ -150,13 +146,9 @@ private:
      * @param table - arrow table containing the data to be dumped in the CSV buffer
      * @param buffSize - CSV buffer size returned by the function
      * @param buf - character buffer containing the content of the arrow table dumped in CSV format
-     * @param nullStr - string that replaces a null value in the csv output buffer
-     * @param delimStr - delimiter used betweenn values in csv buffer
-     * @param quote - if true the double quote fields in the CSV buffer
      * @throws arrow::raise_error if CSV conversion could not be done
      */
-    void _table2CSVBuffer(std::shared_ptr<arrow::Table> const& table, int& buffSize, void* buf,
-                          std::string const& nullStr, std::string const& delimStr, bool quote);
+    void _table2CSVBuffer(std::shared_ptr<arrow::Table> const& table, int& buffSize, void* buf);
 
     /**
      * This method extract counters from the metadata section of the input file.
@@ -167,14 +159,13 @@ private:
     /**
      * This method reformates a boolean chunk array : a true/false boolean array becomes a 1/0 int8 array
      * @param inputArray - chunkedArray to reformat
-     * @param bCheck - boolean to check or not if the formating went right
      * @returns  the formated chunkedArray
      * @throws arrow::raise_error if batch could not be read, if the data table could not be read from the
      * batch, if a data column needed by the partitioner is not found in the table or if the outptTable is not
      * valid as defined
      */
     std::shared_ptr<arrow::ChunkedArray> _chunkArrayReformatBoolean(
-            std::shared_ptr<arrow::ChunkedArray>& inputArray, bool bCheck = false);
+            std::shared_ptr<arrow::ChunkedArray>& inputArray);
 
     std::string _path_to_file;
 
@@ -189,8 +180,7 @@ private:
     int _numRowGroups = 0;
     int _numRowsTotal = 0;
 
-    std::vector<std::string> _columns;
-    std::set<std::string> _optionalColumns;
+    ConfigParamArrow _configParamArrow;
     std::unique_ptr<parquet::arrow::FileReader> _arrow_reader_gbl;
     std::unique_ptr<::arrow::RecordBatchReader> _rb_reader_gbl;
 };

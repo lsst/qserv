@@ -32,6 +32,7 @@
 #include "boost/program_options.hpp"
 #include "nlohmann/json.hpp"
 
+#include "partition/ConfigParamArrow.h"
 #include "partition/ParquetInterface.h"
 
 namespace po = boost::program_options;
@@ -111,7 +112,7 @@ public:
             throw runtime_error("Buffer size (MB) must be in a range of [1,1024].");
         }
         verbose = vm.count("verbose") != 0;
-        quote = vm.count("csv-quote-fields") != 0;
+        configParamArrow.quote = vm.count("csv-quote-fields") != 0;
 
         return true;
     }
@@ -122,17 +123,12 @@ public:
     string configFileName;
     string csvFileName;
 
-    vector<string> columns;
-    set<string> optionalColumns;
-
     int maxMemAllocatedMB = 3000;
     int maxBuffSizeMB = 16;
 
-    string const nullStr = "\\N";
-    string const delimStr = "\t";
+    part::ConfigParamArrow configParamArrow;
 
     bool verbose = false;
-    bool quote = false;
 
 private:
     void _parseConfigFile() {
@@ -153,22 +149,23 @@ private:
         if (!config["columns"].is_array()) {
             throw runtime_error("The 'columns' key must contain an array.");
         }
-        columns = config["columns"].get<vector<string>>();
-        if (columns.empty()) {
+        configParamArrow.columns = config["columns"].get<vector<string>>();
+        if (configParamArrow.columns.empty()) {
             throw runtime_error("No columns to be extracted.");
         }
-        optionalColumns.clear();
+        configParamArrow.optionalColumns.clear();
         if (config.contains("optional")) {
             if (!config["optional"].is_array()) {
                 throw runtime_error("The 'optional' key must contain an object.");
             }
             for (auto const& column : config["optional"].get<vector<string>>()) {
-                optionalColumns.insert(column);
+                configParamArrow.optionalColumns.insert(column);
             }
         }
         // All optional columns must be defined in the 'columns' array.
-        for (auto const& name : optionalColumns) {
-            if (find(columns.begin(), columns.end(), name) == columns.end()) {
+        for (auto const& name : configParamArrow.optionalColumns) {
+            if (find(configParamArrow.columns.begin(), configParamArrow.columns.end(), name) ==
+                configParamArrow.columns.end()) {
                 throw runtime_error("The optional column '" + name +
                                     "' is not defined in the 'columns' array.");
             }
@@ -201,9 +198,8 @@ int main(int argc, char const* const* argv) {
             throw runtime_error("Error while opening the output file.");
         }
         while (true) {
-            bool const success = parqFile.readNextBatch_Table2CSV(buf.get(), buffSize, params.columns,
-                                                                  params.optionalColumns, params.nullStr,
-                                                                  params.delimStr, params.quote);
+            bool const success =
+                    parqFile.readNextBatch_Table2CSV(buf.get(), buffSize, params.configParamArrow);
             if (!success) break;
             if (buffSize == 0) {
                 throw runtime_error("Received EOF while reading the file.");
