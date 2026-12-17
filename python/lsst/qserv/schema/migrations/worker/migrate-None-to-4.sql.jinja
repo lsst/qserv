@@ -5,8 +5,8 @@
 CREATE USER IF NOT EXISTS 'qsmaster'@'localhost' IDENTIFIED BY "{{ mysqld_user_qserv_password }}";
 CREATE USER IF NOT EXISTS 'qsmaster'@'%' IDENTIFIED BY "{{ mysqld_user_qserv_password }}";
 
-GRANT SELECT ON *.* TO 'qsmaster'@'localhost';
-GRANT SELECT ON *.* TO 'qsmaster'@'%';
+GRANT SELECT ON `%`.* TO 'qsmaster'@'localhost';
+GRANT SELECT ON `%`.* TO 'qsmaster'@'%';
 
 GRANT ALL ON `q\_memoryLockDb`.* TO 'qsmaster'@'localhost';
 GRANT ALL ON `q\_memoryLockDb`.* TO 'qsmaster'@'%';
@@ -77,4 +77,5 @@ COMMENT = 'Metadata about database as a whole, key-value pairs';
 -- Version 1 add primary key constraint to Dbs, add Chunks, Id, and QMetadata tables
 -- Version 2 grant ALL on qservw_worker to qsmaster
 -- Version 3 merged in contents of admin module; dropped obsolete monitor user and grants
-INSERT INTO `qservw_worker`.`QMetadata` (`metakey`, `value`) VALUES ('version', '3');
+-- Version 4 replaced *.* in GRANTS with %.*
+INSERT INTO `qservw_worker`.`QMetadata` (`metakey`, `value`) VALUES ('version', '4');
