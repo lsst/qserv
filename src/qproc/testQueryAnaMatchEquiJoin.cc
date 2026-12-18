@@ -70,6 +70,45 @@ struct MatchEquiJoinFixture : QueryAnaFixture {
 
 BOOST_FIXTURE_TEST_SUITE(MatchEquiJoin, MatchEquiJoinFixture)
 
+BOOST_AUTO_TEST_CASE(LocalOuterJoinUsesChunkPlan) {
+    // Outer joins to tables that need no overlap don't prevent the chunk-level plan. If the other side is a
+    // child, the sub-chunk plan would return duplicates.
+    qsTest.sqlConfig =
+            SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
+                                                      {{"Object", {"objectIdObjTest"}},
+                                                       {"RefObjMatch", {"objectId", "refObjectId"}},
+                                                       {"SimRefObject", {"refObjectId"}},
+                                                       {"Source", {"objectIdSourceTest"}}}}}));
+    std::string const stmts[] = {
+            "SELECT o.objectIdObjTest, r.refObjectId, s.objectIdSourceTest FROM Object o "
+            "JOIN RefObjMatch m ON o.objectIdObjTest=m.objectId "
+            "JOIN SimRefObject r ON m.refObjectId=r.refObjectId "
+            "LEFT JOIN Source s ON o.objectIdObjTest=s.objectIdSourceTest",
+            "SELECT s.objectIdSourceTest, r.refObjectId FROM Source s "
+            "JOIN RefObjMatch m ON s.objectIdSourceTest=m.objectId "
+            "JOIN SimRefObject r ON m.refObjectId=r.refObjectId "
+            "LEFT JOIN Source t ON s.objectIdSourceTest=t.objectIdSourceTest",
+            "SELECT s.objectIdSourceTest, r.refObjectId FROM Source s "
+            "JOIN RefObjMatch m ON s.objectIdSourceTest=m.objectId "
+            "JOIN SimRefObject r ON m.refObjectId=r.refObjectId "
+            "LEFT JOIN Object o ON s.objectIdSourceTest=o.objectIdObjTest",
+    };
+    for (auto const& stmt : stmts) {
+        BOOST_TEST_CONTEXT(stmt) {
+            auto spec = buildChunk100QuerySpec(stmt);
+            BOOST_REQUIRE_EQUAL(spec->queries->getTemplates().size(), 2U);
+            BOOST_CHECK(spec->subChunkIds.empty());
+            auto const& templates = spec->queries->getTemplates();
+            BOOST_CHECK(templates[0].find("_qserv_overlap_dup") == std::string::npos);
+            BOOST_CHECK(templates[1].find("_qserv_overlap_dup") != std::string::npos);
+            for (auto const& sql : templates) {
+                BOOST_CHECK(sql.find("subChunkId`=") == std::string::npos);
+                BOOST_CHECK(sql.find("%S\007S%") == std::string::npos);
+            }
+        }
+    }
+}
+
 BOOST_AUTO_TEST_CASE(FirstDirectorOverlap) {
     std::string stmt =
             "SELECT count(*) FROM   Object o "
@@ -220,7 +259,7 @@ BOOST_AUTO_TEST_CASE(OverlapSubChunkReferences) {
     }
 }
 
-BOOST_AUTO_TEST_CASE(AnchorSubChunkStillOptimized) {
+BOOST_AUTO_TEST_CASE(CoreTableSubChunkOptimized) {
     qsTest.sqlConfig =
             SqlConfig(SqlConfig::MockDbTableColumns({{"LSST",
                                                       {{"Object", {"objectIdObjTest", "subChunkId"}},

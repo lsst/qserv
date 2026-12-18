@@ -35,6 +35,7 @@
 #include <iterator>
 #include <list>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -44,7 +45,9 @@
 // Qserv headers
 #include "global/intTypes.h"
 #include "qproc/ChunkSpec.h"
+#include "qproc/IndexMap.h"
 #include "qproc/SecondaryIndex.h"
+#include "query/AreaRestrictor.h"
 #include "query/InPredicate.h"
 #include "query/SecIdxRestrictor.h"
 #include "query/ValueExpr.h"
@@ -103,6 +106,20 @@ BOOST_AUTO_TEST_CASE(IndLookupArea) {
 BOOST_AUTO_TEST_CASE(IndLookupPoint) {
     // Lookup specific fake points in the secondary index using IndexMap
     // interface.
+}
+
+BOOST_AUTO_TEST_CASE(ChunksAreUnique) {
+    // Ensure chunks only appear once in the list for dispatch, even if we have overlapping restrictors.
+    qproc::IndexMap indexMap(css::StripingParams(50, 4, 0, 0.1), std::make_shared<SecondaryIndex>());
+    auto const areas = std::make_shared<query::AreaRestrictorVec>(
+            query::AreaRestrictorVec{std::make_shared<query::AreaRestrictorBox>("0", "0", "3", "3"),
+                                     std::make_shared<query::AreaRestrictorCircle>("1", "1", "0.5")});
+    auto const chunks = indexMap.getChunks(areas, nullptr);
+    BOOST_REQUIRE(!chunks.empty());
+    std::set<int> chunkIds;
+    for (auto const& spec : chunks) {
+        BOOST_CHECK_MESSAGE(chunkIds.insert(spec.chunkId).second, "chunk " << spec.chunkId << " repeated");
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

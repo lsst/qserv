@@ -156,6 +156,15 @@
 /// For now, Qserv does not support LEFT or RIGHT joins with near-neighbor
 /// predicates.
 ///
+/// Outer equi-joins have the same issue if the director on the null-supplying
+/// side needs overlap. For `A LEFT JOIN B`, reading B's subchunk and overlap
+/// tables in separate queries can produce "false negatives": one returns a
+/// match, but the other returns extra NULL results. Qserv therefore selects a
+/// plan where null-supplying directors need no overlap, and rejects the query
+/// if that is not possible (see Vertex::nullSupplying). A table referenced by
+/// a spatial predicate in the WHERE clause is not null-supplying: the predicate
+/// discards its NULL-extended rows.
+///
 /// Match Table Joins
 /// -----------------
 ///
@@ -552,6 +561,10 @@ struct Vertex {
     /// of the table referenced by `tr`. This member is used during query
     /// validation and rewriting.
     double overlap;
+    /// True if this table reference is the null-supplying side of an outer join, e.g., in `A LEFT JOIN B`, B
+    /// is null-supplying because its columns are filled with NULL when no B row matches. False if a spatial
+    /// predicate in the WHERE clause discards those rows.
+    bool nullSupplying = false;
     /// `edges` is the set of edges incident to this vertex, implemented
     /// as a sorted vector. It will contain at most one edge to another
     /// vertex in the relation graph, and will never contain a loop.
@@ -611,7 +624,9 @@ public:
 
     /// This constructor creates a relation graph from a query.
     /// If the query is not evaluable, an exception is thrown.
-    RelationGraph(query::SelectStmt& stmt, TableInfoPool& pool);
+    RelationGraph(query::SelectStmt& stmt, TableInfoPool& pool,
+                  query::SecIdxRestrictorVecPtr secIdxRestrictors = nullptr,
+                  query::AreaRestrictorVecPtr areaRestrictors = nullptr);
 
     /// `empty` returns `true` if this graph has no vertices.
     bool empty() const { return _vertices.empty(); }
@@ -645,7 +660,14 @@ private:
     void _dumpGraph() const;
 
     // Graph validation
-    bool _validate();
+    bool _validate(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,
+                   query::AreaRestrictorVecPtr const& areaRestrictors);
+
+    /// @return `true` if dispatch reaches every partition with result rows. Dispatch uses the union of all
+    /// secondary index lookups, intersected with the union of all areas, so this holds if at least one
+    /// restrictor of each kind applies to a table read without overlap.
+    bool _coversRestrictors(query::SecIdxRestrictorVecPtr const& secIdxRestrictors,
+                            query::AreaRestrictorVecPtr const& areaRestrictors) const;
 };
 
 }  // namespace lsst::qserv::qana

@@ -34,6 +34,7 @@
 #include <iosfwd>
 #include <memory>
 #include <string>
+#include <unordered_set>
 
 // Local headers
 #include "query/TableRef.h"
@@ -51,6 +52,19 @@ public:
     TableRefList& getTableRefList() { return *_tableRefs; }
     /// @return a list of TableRef that occur
     TableRefList const& getTableRefList() const { return *_tableRefs; }
+
+    /// Find NULL-supplying table references in this FROM list.
+    ///
+    /// A table reference is considered 'NULL-supplying' in an outer JOIN if its columns get filled with NULL
+    /// in unmatched result rows. Each join combines preceding tables and joins with its right operand. For
+    /// example, in `A LEFT JOIN B RIGHT JOIN C`:
+    ///   LEFT JOIN B   -> B is NULL-supplying.
+    ///   RIGHT JOIN C  -> the left operand (A LEFT JOIN B) is NULL-supplying
+    /// As a result, A and B are NULL-supplying, while C is not.
+    ///
+    /// @return NULL-supplying table references pointing into this FROM list.
+    /// @throws std::logic_error If the table list or a table reference is null.
+    std::unordered_set<TableRef const*> findNullSupplyingTables() const;
 
     /// @return a flattened string representation.
     std::string getGenerated();

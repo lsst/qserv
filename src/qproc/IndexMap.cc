@@ -186,6 +186,7 @@ ChunkSpecVector IndexMap::getChunks(query::AreaRestrictorVecPtr const& areaRestr
     } else if (hasIndex) {
         return indexSpecs;
     } else if (hasRegion) {
+        normalize(regionSpecs);  // remove any duplicates from overlapping regions
         return regionSpecs;
     } else {
         return getAllChunks();
