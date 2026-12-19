@@ -55,7 +55,6 @@ void WorkerUtils::createMissingDatabase(string const& context, shared_ptr<Config
         vector<string> queries;
         bool const ifNotExists = true;
         queries.push_back(g.createDb(databaseName, ifNotExists));
-        queries.push_back(g.grant("ALL", databaseName, "qsmaster", "localhost"));
         queries.push_back(g.replace("qservw_worker", "Dbs", databaseName));
         h.conn->executeInOwnTransaction([&](decltype(h.conn) const& conn_) {
             for (auto const& query : queries) {
