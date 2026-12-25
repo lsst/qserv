@@ -22,6 +22,7 @@
 #define LSST_QSERV_HTTP_ASYNCREQ_H
 
 // System headers
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -45,6 +46,8 @@
 
 // This header declarations
 namespace lsst::qserv::http {
+
+class AsyncStreamReq;
 
 /**
  * Class AsyncReq represents a simple asynchronous interface for
@@ -351,6 +354,8 @@ public:
     std::size_t dataRx() const { return _dataRx; }
 
 private:
+    friend class AsyncStreamReq;
+
     /// @see AsyncReq::create()
     AsyncReq(boost::asio::io_service& io_service, CallbackType const& onFinish, http::Method method,
              GetHostPort const& getHostPort, std::string const& target, std::string const& data,
@@ -377,6 +382,8 @@ private:
     void _connected(boost::system::error_code const& ec);
     void _sent(boost::system::error_code const& ec, std::size_t bytesSent);
     void _received(boost::system::error_code const& ec, std::size_t bytesReceived);
+    void _readStream(std::lock_guard<std::mutex> const& lock);
+    void _receivedStream(boost::system::error_code const& ec, std::size_t bytesReceived);
     void _expired(boost::system::error_code const& ec);
 
     /// Extract the header from the response message and cache it.
@@ -451,6 +458,12 @@ private:
     /// memory as a string. The maximum size of the response's body is determined
     /// by the parameter 'maxResponseBodySize' passed to the factory method of the class.
     boost::beast::http::response_parser<boost::beast::http::string_body> _res;
+
+    // Used instead of _res by AsyncStreamReq; body data is never accumulated.
+    std::unique_ptr<boost::beast::http::response_parser<boost::beast::http::buffer_body>> _streamRes;
+    static constexpr std::size_t _CHUNK_SIZE_BYTES = 64 * 1024;
+    std::unique_ptr<std::array<char, _CHUNK_SIZE_BYTES>> _streamBuffer;
+    std::function<void(char const*, std::size_t)> _onData;
 
     /// Parsed and cached response header
     std::unordered_map<std::string, std::string> _responseHeader;

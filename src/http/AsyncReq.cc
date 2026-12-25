@@ -211,8 +211,7 @@ string AsyncReq::errorMessage() const {
 qhttp::Status AsyncReq::responseCode() const {
     lock_guard<mutex> const lock(_mtx);
     _assertState(lock, CONTEXT_, {State::FINISHED, State::BODY_LIMIT_ERROR});
-    auto const& header = _res.get().base();
-    return static_cast<qhttp::Status>(header.result_int());
+    return static_cast<qhttp::Status>(_streamRes ? _streamRes->get().result_int() : _res.get().result_int());
 }
 
 unordered_map<string, string> const& AsyncReq::responseHeader() const {
@@ -324,6 +323,11 @@ void AsyncReq::_sent(boost::system::error_code const& ec, size_t bytesSent) {
         _restart(lock);
         return;
     }
+    if (_streamRes) {
+        if (_maxResponseBodySize != 0) _streamRes->body_limit(_maxResponseBodySize);
+        _readStream(lock);
+        return;
+    }
     if (_maxResponseBodySize != 0) {
         _res.body_limit(_maxResponseBodySize);
     }
@@ -361,8 +365,70 @@ void AsyncReq::_received(boost::system::error_code const& ec, size_t bytesReceiv
     _finish(lock, newState);
 }
 
+void AsyncReq::_readStream(lock_guard<mutex> const& lock) {
+    auto& body = _streamRes->get().body();
+    body.data = _streamBuffer->data();
+    body.size = _streamBuffer->size();
+    boost::beast::http::async_read_some(
+            _socket, _buffer, *_streamRes,
+            [self = shared_from_this()](boost::system::error_code const& ec, size_t bytesReceived) {
+                if (ec && ec != boost::beast::http::error::need_buffer) self->_errorCountReceives++;
+                self->_dataRx += bytesReceived;
+                self->_receivedStream(ec, bytesReceived);
+            });
+}
+
+void AsyncReq::_receivedStream(boost::system::error_code const& ec, size_t bytesReceived) {
+    if (_state != State::IN_PROGRESS) return;
+    size_t size;
+    function<void(char const*, size_t)> onData;
+    {
+        lock_guard<mutex> const lock(_mtx);
+        if (_state != State::IN_PROGRESS) return;
+        size = _streamBuffer->size() - _streamRes->get().body().size;
+        if (size != 0) onData = _onData;
+    }
+
+    string callbackError;
+    if (size != 0) {
+        try {
+            onData(_streamBuffer->data(), size);
+        } catch (exception const& ex) {
+            callbackError = ex.what();
+            if (callbackError.empty()) callbackError = "exception with empty message";
+        } catch (...) {
+            callbackError = "unknown exception";
+        }
+    }
+
+    lock_guard<mutex> const lock(_mtx);
+    if (_state != State::IN_PROGRESS) return;
+    if (!callbackError.empty()) {
+        _logError(CONTEXT_ + "stream callback failed", callbackError);
+        _finish(lock, State::FAILED_RX, CONTEXT_ + "stream callback failed: " + callbackError);
+        return;
+    }
+    if (ec && ec != boost::beast::http::error::need_buffer) {
+        if (ec == boost::beast::http::error::body_limit) {
+            _extractCacheHeader(lock);
+            _finish(lock, State::BODY_LIMIT_ERROR);
+        } else {
+            _logError(CONTEXT_ + "failed to receive server response", ec, bytesReceived);
+            _finish(lock, State::FAILED_RX,
+                    CONTEXT_ + "failed to receive server response, ec: " + to_string(ec.value()) + " [" +
+                            ec.message() + "] bytesReceived: " + to_string(bytesReceived) +
+                            " socket.is_open: " + to_string(_socket.is_open()));
+        }
+    } else if (_streamRes->is_done()) {
+        _extractCacheHeader(lock);
+        _finish(lock, State::FINISHED);
+    } else {
+        _readStream(lock);
+    }
+}
+
 void AsyncReq::_extractCacheHeader(lock_guard<mutex> const& lock) {
-    auto const& header = _res.get().base();
+    auto const& header = _streamRes ? _streamRes->get().base() : _res.get().base();
     for (auto itr = header.cbegin(); itr != header.cend(); ++itr) {
         _responseHeader.insert(pair<string, string>(itr->name_string(), itr->value()));
     }
