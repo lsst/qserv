@@ -28,13 +28,8 @@
 // Qserv headers
 #include "replica/config/Config.h"
 #include "replica/contr/Controller.h"
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
 #include "replica/requests/http/HttpFindAllRequest.h"
 #include "replica/requests/http/HttpStopRequest.h"
-#else
-#include "replica/requests/FindAllRequest.h"
-#include "replica/requests/StopRequest.h"
-#endif
 #include "replica/services/ServiceProvider.h"
 
 // LSST headers
@@ -149,7 +144,6 @@ void FindAllJob::startImpl(replica::Lock const& lock) {
         _replicaData.workers[workerName] = false;
         for (auto const& databaseName : databases) {
             _workerDatabaseSuccess[workerName][databaseName] = false;
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
             _requests.push_back(HttpFindAllRequest::createAndStart(
                     controller(), workerName, databaseName, saveReplicaInfo(),
                     [self = shared_from_base<FindAllJob>()](shared_ptr<HttpFindAllRequest> const& request) {
@@ -158,16 +152,6 @@ void FindAllJob::startImpl(replica::Lock const& lock) {
                     priority(), keepTracking, id()));
             _numLaunched++;
         }
-#else
-            _requests.push_back(FindAllRequest::createAndStart(
-                    controller(), workerName, databaseName, saveReplicaInfo(),
-                    [self = shared_from_base<FindAllJob>()](shared_ptr<FindAllRequest> const& request) {
-                        self->_onRequestFinish(request);
-                    },
-                    priority(), keepTracking, id()));
-            _numLaunched++;
-        }
-#endif
     }
 
     // In case if no workers or database are present in the Config at this time.
@@ -185,13 +169,8 @@ void FindAllJob::cancelImpl(replica::Lock const& lock) {
     for (auto const& ptr : _requests) {
         ptr->cancel();
         if (ptr->state() != RequestI::State::FINISHED) {
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
             HttpStopRequest::createAndStart(controller(), ptr->workerName(), ptr->id(), noCallbackOnFinish,
                                             priority(), keepTracking, id());
-#else
-            StopRequest::createAndStart(controller(), ptr->workerName(), ptr->id(), noCallbackOnFinish,
-                                        priority(), keepTracking, id());
-#endif
         }
     }
     _requests.clear();
@@ -205,11 +184,7 @@ void FindAllJob::notify(replica::Lock const& lock) {
     notifyDefaultImpl<FindAllJob>(lock, _onFinish);
 }
 
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
 void FindAllJob::_onRequestFinish(shared_ptr<HttpFindAllRequest> const& request) {
-#else
-void FindAllJob::_onRequestFinish(shared_ptr<FindAllRequest> const& request) {
-#endif
     LOGS(_log, LOG_LVL_DEBUG,
          context() << __func__ << "  database=" << request->database() << " worker=" << request->workerName()
                    << " state=" << request->state2string());

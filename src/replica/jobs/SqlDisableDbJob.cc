@@ -28,11 +28,7 @@
 
 // Qserv headers
 #include "replica/config/Config.h"
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
 #include "replica/requests/http/HttpSqlDisableDbRequest.h"
-#else
-#include "replica/requests/SqlDisableDbRequest.h"
-#endif
 #include "replica/services/ServiceProvider.h"
 
 // LSST headers
@@ -71,20 +67,14 @@ list<pair<string, string>> SqlDisableDbJob::extendedPersistentState() const {
     return result;
 }
 
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
 list<shared_ptr<HttpSqlRequest>> SqlDisableDbJob::launchRequests(replica::Lock const& lock,
                                                                  string const& worker,
                                                                  size_t maxRequestsPerWorker) {
     list<shared_ptr<HttpSqlRequest>> requests;
-#else
-list<shared_ptr<SqlRequest>> SqlDisableDbJob::launchRequests(replica::Lock const& lock, string const& worker,
-                                                             size_t maxRequestsPerWorker) {
-    list<shared_ptr<SqlRequest>> requests;
-#endif
+
     // Launch exactly one request per worker unless it was already launched earlier
     if (!_workers.count(worker) && maxRequestsPerWorker != 0) {
         bool const keepTracking = true;
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
         requests.push_back(HttpSqlDisableDbRequest::createAndStart(
                 controller(), worker, database(),
                 [self = shared_from_base<SqlDisableDbJob>()](
@@ -92,14 +82,6 @@ list<shared_ptr<SqlRequest>> SqlDisableDbJob::launchRequests(replica::Lock const
                     self->onRequestFinish(request);
                 },
                 priority(), keepTracking, id()));
-#else
-        requests.push_back(SqlDisableDbRequest::createAndStart(
-                controller(), worker, database(),
-                [self = shared_from_base<SqlDisableDbJob>()](shared_ptr<SqlDisableDbRequest> const& request) {
-                    self->onRequestFinish(request);
-                },
-                priority(), keepTracking, id()));
-#endif
         _workers.insert(worker);
     }
     return requests;

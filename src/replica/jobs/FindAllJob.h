@@ -35,11 +35,7 @@
 // Forward declarations
 namespace lsst::qserv::replica {
 class Controller;
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
 class HttpFindAllRequest;
-#else
-class FindAllRequest;
-#endif
 }  // namespace lsst::qserv::replica
 
 // This header declarations
@@ -175,11 +171,7 @@ private:
      * The callback function to be invoked on a completion of each request.
      * @param request A pointer to a request.
      */
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
     void _onRequestFinish(std::shared_ptr<HttpFindAllRequest> const& request);
-#else
-    void _onRequestFinish(std::shared_ptr<FindAllRequest> const& request);
-#endif
 
     // Input parameters
 
@@ -189,11 +181,7 @@ private:
     CallbackType _onFinish;  /// @note is reset when the job finishes
 
     /// A collection of requests implementing the operation
-#ifdef QSERV_REPLICA_PROTOCOL_HTTP
     std::list<std::shared_ptr<HttpFindAllRequest>> _requests;
-#else
-    std::list<std::shared_ptr<FindAllRequest>> _requests;
-#endif
 
     /// Per-worker and per database flags indicating if the corresponding replica
     /// retrieval request succeeded for all databases in the family.
