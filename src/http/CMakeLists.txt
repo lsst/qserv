@@ -2,6 +2,7 @@ add_library(http SHARED)
 
 target_sources(http PRIVATE
     AsyncReq.cc
+    AsyncStreamReq.cc
     BaseModule.cc
     BinaryEncoding.cc
     ChttpMetaModule.cc
@@ -49,6 +50,7 @@ endfunction()
 
 http_tests(
     testAsyncReq
+    testAsyncStreamReq
     testRequestBodyJSON
     testRequestQuery
     testUrl
