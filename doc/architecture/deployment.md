@@ -93,6 +93,135 @@ Rendered resources:
   template substitutions: `mariadbUpgrade.force` reaches it as the
   `QSERV_MARIADB_UPGRADE_FORCE` environment variable, so the file is never passed
   through `tpl`.
+- `files/mariadb-init.sh` — run as the `mariadb-init` **init container** in all three
+  MariaDB-bearing StatefulSets, in every mode. It generates the `mariadbd --init-file`:
+  the SQL applied with full privileges before the server accepts connections. Its only
+  content today is convergence of each instance's passwords to its secret (see *MariaDB
+  credentials* below), but file, volume and script are named for the mechanism, which is
+  the right home for anything else that must be in place before the first client
+  connects. Same conventions as the upgrade script (real shell script, inlined verbatim,
+  parameterised only by environment, never passed through `tpl`). The path is
+  `/mariadb-init/init.sql` on the `mariadb-init` volume, a `medium: Memory` emptyDir, and
+  is defined once as the `qserv.mariadbInitFile` helper because three places must agree
+  on it.
+
+## MariaDB credentials
+
+Each MariaDB instance has a `root` account plus one service account: `qsmaster` on the
+czars and workers, `qsreplica` on the replication controller. Three Kubernetes secrets
+hold their passwords, all created **out of band** — the chart does not template them and
+qserv-deployments does not carry them, so nothing in git tracks their values:
+
+| Secret | Keys |
+| --- | --- |
+| `czar-secrets` | `mariadb-root-password`, `mariadb-qsmaster-password` |
+| `worker-secrets` | `mariadb-root-password`, `mariadb-qsmaster-password` |
+| `repl-secrets` | `mariadb-root-password`, `mariadb-qsreplica-password` |
+
+(`repl-secrets` also carries `auth-key` and `admin-auth-key`. Those are the replication
+system's own HTTP auth keys, not database credentials, and nothing below applies to
+them.)
+
+**The invariant: the secret is the source of truth and the datadir follows it, at every
+server start.** The `mariadb-init` init container writes `ALTER USER IF EXISTS` for
+`root` and the component's service user — at both `@'localhost'` and `@'%'` — into the
+init file described above, and `mariadbd` applies it via `--init-file` before it accepts
+connections. Rotation is therefore just **edit the secret, restart the pods**; there is
+no second gesture, no transient "previous" secret, and no values change.
+
+Why it is built this way, because it is not the obvious shape:
+
+- `MARIADB_ROOT_PASSWORD` reaches the MariaDB containers as **env** from a `secretKeyRef`,
+  and all three of their probes authenticate with it. Env from a secret is frozen at pod
+  start, so the datadir and the probes must change together or the startup probe never
+  passes and liveness kills the container. Editing a secret without converging the
+  datadir would leave exactly that landmine for the next restart, planned or not.
+- `--init-file` runs with full privileges after the listening socket is created but
+  *before* `ready for connections`, so it needs no knowledge of the previous password and
+  no client — probes included — can observe the pre-convergence state. It is the only
+  hook with that property, which is why convergence lives there rather than in a Job.
+- Creating users and granting privileges stays with smig; this converges passwords only.
+  Note that the smig templates use `CREATE USER IF NOT EXISTS … IDENTIFIED BY`
+  (`migrate-None-to-*.sql.jinja`, `repl/schema_migration.py`), so smig has never applied a
+  *changed* password to an existing install — convergence is what covers that now.
+- `mode: mariadb-upgrade` bypasses the image entrypoint, so `mariadb-upgrade.sh` passes
+  `--init-file` to the server it starts itself (via `QSERV_DB_INIT_FILE`). The invariant
+  holds in every mode.
+
+### Rotating a password
+
+1. Edit the key(s) in the secret. Passwords may contain quotes and backslashes (they are
+   escaped into the SQL literal) but **not** line breaks — an init file is parsed one
+   statement per line, and the generator refuses such a value rather than mangling it.
+2. Restart the consumers. Argo CD does not see these secrets at all, so nothing restarts
+   on its own: `kubectl rollout restart statefulset/qserv-{czar,worker,repl,ingest}`
+   (drop `ingest` where `ingest.enable` is false — that StatefulSet is not rendered).
+   `updateStrategy` is the default `RollingUpdate`, so workers restart sequentially —
+   at 35–70 workers that is a long window, so plan it as maintenance.
+3. Verify (below).
+
+Which StatefulSets a given key forces a restart of is not obvious, because several of
+these credentials are consumed *across* components — the replication controller reaches
+the czar database as `root`, and every worker reaches the replication database as
+`qsreplica`:
+
+| Key | Consumers that must restart |
+| --- | --- |
+| `czar-secrets/mariadb-root-password` | czar (probes), repl (controller → `qservMeta`) |
+| `czar-secrets/mariadb-qsmaster-password` | czar (proxy, czar-http), ingest, **external clients** |
+| `worker-secrets/mariadb-root-password` | worker (probes, local repl-worker) |
+| `worker-secrets/mariadb-qsmaster-password` | worker (worker-svc) |
+| `repl-secrets/mariadb-root-password` | repl (probes) |
+| `repl-secrets/mariadb-qsreplica-password` | repl (controller), **every** worker (repl-worker) |
+
+Restarting all four StatefulSets is the simple safe choice.
+
+**`qsmaster` is not an internal credential.** `mysql-proxy` passes client authentication
+through to the czar MariaDB, so the RSP/TAP service, `qserv-ingest` and interactive users
+all authenticate as `qsmaster`. Rotating it is a coordinated, user-visible change that
+nothing in the chart can carry out on its own; `root` and `qsreplica` are internal.
+
+### Verifying
+
+`root` is covered by pod readiness: the MariaDB probes authenticate as `root`, so an
+instance whose datadir disagrees with its secret never becomes Ready, and the smig Jobs
+connect as `root` too. A failure to converge `root` is therefore loud.
+
+The service users have no Kubernetes-level signal — none of the Qserv sidecars carry
+probes — so check them explicitly after a rotation. Run the login from a sidecar rather
+than from the MariaDB container: the MariaDB container does not mount the secret, while
+the Qserv image both mounts it and carries a `mariadb` client, so the password is read
+from the file inside the pod and never appears on a command line.
+
+```sh
+for c in czar worker repl; do
+    case $c in
+    czar)   k=czar-http;       u=qsmaster;  f=/secrets/czar/mariadb-qsmaster-password ;;
+    worker) k=worker-svc;      u=qsmaster;  f=/secrets/worker/mariadb-qsmaster-password ;;
+    repl)   k=repl-controller; u=qsreplica; f=/secrets/repl/mariadb-qsreplica-password ;;
+    esac
+    for p in $(kubectl get pods -l app.kubernetes.io/component=$c -o name); do
+        printf '%s %s ' "$p" "$u"
+        kubectl exec "$p" -c "$k" -- bash -ec \
+            'mariadb --protocol=TCP -h 127.0.0.1 -u"$0" -p"$(cat "$1")" -N -B -e "SELECT 1"' \
+            "$u" "$f" 2>&1 | tail -1
+    done
+done
+```
+
+Every pod should answer `1`. This needs `mode: full` — those sidecars are gated off in
+`db-only` and `mariadb-upgrade`.
+
+Two failure modes to know about:
+
+- The generator **fails closed**. A missing, unreadable, empty or line-break-bearing
+  secret exits the init container non-zero, so the pod never starts. That is deliberate:
+  an error in an init file is nearly silent — `mariadbd` logs a bare `ERROR: nnnn …` line
+  with *no* `[ERROR]` tag, skips the rest of the file, and starts anyway — so a
+  half-written file must never reach the server.
+- An init file `mariadbd` cannot read aborts startup outright (`Can't create/write to
+  file … Errcode: 13`), which is also loud. The file is written `0440` and both
+  containers run as uid/gid 1000 per the StatefulSets' `securityContext`.
 
 ## MariaDB major-version upgrades
 

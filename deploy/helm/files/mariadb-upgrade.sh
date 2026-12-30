@@ -121,10 +121,24 @@ read_marker() { # -> MARKER_STATUS, MARKER_VERSION; non-zero if the file is not 
 
 mkdir -p "${TMPDIR_UPGRADE}"
 
+# This mode bypasses the image entrypoint, so it is this script that has to hand the server the init file
+# written by the mariadb-init init container (see ../files/mariadb-init.sh). The invariant is that no
+# mariadbd starts without it, and since that file carries password convergence, without this, entering this
+# mode straight after a secret edit -- with no intervening normal start to converge the datadir -- would fail
+# to authenticate below and report failed-startup. Guarded on the file existing so the script still runs
+# where nothing wrote one. Expanding a possibly-empty array under 'set -u' needs bash 4.4+; the image has 5.x.
+INIT_ARGS=()
+if [ -n "${QSERV_DB_INIT_FILE:-}" ] && [ -f "${QSERV_DB_INIT_FILE}" ]; then
+    log "applying init file ${QSERV_DB_INIT_FILE}"
+    INIT_ARGS=(--init-file="${QSERV_DB_INIT_FILE}")
+else
+    log "no init file at ${QSERV_DB_INIT_FILE:-<unset>}; starting without one"
+fi
+
 # Keep repair scratch space on the data volume. The default tmpdir is the /tmp emptyDir, which a large
 # MyISAM chunk-table repair could fill and get us evicted.
 log "starting mariadbd (tmpdir=${TMPDIR_UPGRADE})"
-mariadbd --tmpdir="${TMPDIR_UPGRADE}" &
+mariadbd --tmpdir="${TMPDIR_UPGRADE}" "${INIT_ARGS[@]}" &
 MYSQLD_PID=$!
 trap shutdown_and_exit TERM INT
 

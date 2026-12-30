@@ -47,6 +47,11 @@ spec:
         runAsGroup: 1000
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        {{- include "qserv.mariadbInitContainer"
+              (dict "ctx" . "secretVolume" "secrets-czar"
+                    "serviceUser" "qsmaster" "serviceKey" "mariadb-qsmaster-password")
+            | nindent 8 }}
       containers:
         - name: mariadb
           image: {{ .Values.mariadbImageName | quote }}
@@ -60,12 +65,20 @@ spec:
                 secretKeyRef:
                   name: czar-secrets
                   key: mariadb-root-password
+            - name: QSERV_DB_INIT_FILE
+              value: {{ include "qserv.mariadbInitFile" . | quote }}
           {{- if include "qserv.mariadbUpgrade" . }}
             {{- include "qserv.mariadbUpgradeEnv" . | nindent 12 }}
           command: ["bash", "-c"]
           args:
             - |
               {{- include "qserv.mariadbUpgradeScript" . | nindent 14 }}
+          {{- else }}
+          {{/* Passed to the image entrypoint, which prepends mariadbd to any argument starting with a
+               dash. In "mariadb-upgrade" mode above the entrypoint is bypassed and the upgrade script
+               passes --init-file to the server it starts itself. */}}
+          args:
+            - {{ printf "--init-file=%s" (include "qserv.mariadbInitFile" .) | quote }}
           {{- end }}
           startupProbe:
             exec:
@@ -105,6 +118,9 @@ spec:
             - name: mariadb-config
               mountPath: /etc/mysql/conf.d/99-qserv-czar.cnf
               subPath: 99-qserv-czar.cnf
+              readOnly: true
+            - name: mariadb-init
+              mountPath: /mariadb-init
               readOnly: true
             - name: tmp
               mountPath: /tmp
@@ -213,6 +229,7 @@ spec:
           secret:
             secretName: czar-cert
             defaultMode: 0440
+        {{- include "qserv.mariadbInitVolume" . | nindent 8 }}
         - name: tmp
           emptyDir: {}
         - name: secrets-czar
